@@ -1,0 +1,4 @@
+cryptography>=43
+pandas>=2.2
+matplotlib>=3.8
+pytest>=8

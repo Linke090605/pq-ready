@@ -1,0 +1,9 @@
+# 每行一个域名，# 开头的是注释
+cloudflare.com
+google.com
+github.com
+wikipedia.org
+example.com
+apple.com
+drew.edu
+columbia.edu

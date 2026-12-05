@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.DS_Store
+
+# 本地测试证书和私钥，不要提交
+tests/certs/
+*.pem
+
+# 扫描结果和报告（需要展示时再手动加进来）
+results*.csv
+reports/*
+!reports/README.md
+
+# macOS 在 exFAT 硬盘上生成的隐藏文件
+._*
