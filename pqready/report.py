@@ -211,6 +211,10 @@ def make_report(results_csv: str, outdir: str) -> None:
     """生成报告：outdir/report.md 和几张图。"""
     done, failed = load(results_csv)
     os.makedirs(outdir, exist_ok=True)
+    for name in ("grades.png", "support.png", "categories.png"):  # 先清掉上一次的图，免得和这次的结果对不上
+        old = os.path.join(outdir, name)
+        if os.path.exists(old):
+            os.remove(old)
     n, total = len(done), len(done) + len(failed)
     md = ["# PQ-Ready 扫描报告", ""]
 

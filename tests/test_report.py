@@ -78,6 +78,16 @@ def test_no_categories_no_category_section(tmp_path):
     assert "| a.example | 95 | A | ✓ | ✓ | EC 256 | 90 天 |" in md  # 表里也没有分类这一列
 
 
+def test_charts_from_last_run_are_removed(tmp_path):
+    # 同一个输出目录先后生成两份报告：第二份没有分类，上一次的分类图不能留着
+    out = tmp_path / "reports"
+    report.make_report(write_results(tmp_path / "a.csv", SAMPLE), str(out))
+    assert (out / "categories.png").exists()
+    report.make_report(write_results(tmp_path / "b.csv", [dict(r, category="") for r in SAMPLE]), str(out))
+    assert not (out / "categories.png").exists()
+    assert is_png(out / "grades.png") and is_png(out / "support.png")
+
+
 def test_old_results_file_without_new_columns(tmp_path):
     # 第一轮扫描的结果文件没有 category 和 scanned_at 两列
     old = [c for c in scan.COLUMNS if c not in ("category", "scanned_at")]

@@ -91,7 +91,7 @@ A failed handshake is one of two things. If the server clearly refuses (it sends
 
 ```bash
 bash tests/local_servers.sh   # terminal 1: three local test servers (post-quantum / TLS 1.3 only / TLS 1.2 only)
-python -m pytest -q           # terminal 2: 74 tests; 9 are skipped when the test servers are not running
+python -m pytest -q           # terminal 2: runs all tests; a few are skipped when the test servers are not running
 ```
 
 ## Responsible use
