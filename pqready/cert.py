@@ -5,8 +5,12 @@
 
 from __future__ import annotations
 
+import ssl
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
+
+from cryptography import x509
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
 
 
 @dataclass
@@ -20,28 +24,37 @@ class CertInfo:
 
     @property
     def lifetime_days(self) -> int:
-        """证书总有效期（天）。"""
-        return (self.not_after - self.not_before).days
+        """证书总有效期（天）。RFC 5280：notBefore 和 notAfter 两头都算，所以 +1 秒。"""
+        return (self.not_after - self.not_before + timedelta(seconds=1)).days
 
 
 def fetch_cert_pem(host: str, port: int = 443, timeout: float = 10.0) -> str:
     """取回 host 的叶子证书（PEM 文本）。
 
-    TODO（第 2 周）：提示 ssl.get_server_certificate((host, port), timeout=timeout)
-    想一想：它会不会发送 SNI（告诉服务器你要访问哪个域名）？
-    如果不发，CDN 后面的网站可能返回别的域名的证书。
+    ssl.get_server_certificate 内部用 server_hostname=host 握手，会发送 SNI，
+    所以 CDN 后面的网站也能拿到对的证书。这里只读证书，不校验信任链。
     """
-    raise NotImplementedError
+    return ssl.get_server_certificate((host, port), timeout=timeout)
 
 
 def parse_cert(pem: str) -> CertInfo:
-    """把 PEM 证书解析成 CertInfo。
+    """把 PEM 证书解析成 CertInfo。"""
+    cert = x509.load_pem_x509_certificate(pem.encode())
+    key = cert.public_key()
+    if isinstance(key, rsa.RSAPublicKey):
+        key_type, bits, curve = "RSA", key.key_size, None
+    elif isinstance(key, ec.EllipticCurvePublicKey):
+        key_type, bits, curve = "EC", key.curve.key_size, key.curve.name
+    elif isinstance(key, ed25519.Ed25519PublicKey):
+        key_type, bits, curve = "Ed25519", 256, None
+    else:  # 少见的类型只记类名
+        key_type, bits, curve = type(key).__name__, getattr(key, "key_size", 0), None
 
-    TODO（第 2 周）：
-    1. cryptography.x509.load_pem_x509_certificate(pem.encode())
-    2. cert.public_key() 用 isinstance 判断 RSAPublicKey / EllipticCurvePublicKey / Ed25519PublicKey
-    3. RSA 用 key_size；EC 用 curve.name 和 curve.key_size
-    4. 有效期用 not_valid_before_utc / not_valid_after_utc
-    5. 签发者用 cert.issuer.rfc4514_string()
-    """
-    raise NotImplementedError
+    return CertInfo(
+        key_type=key_type,
+        key_bits=bits,
+        curve=curve,
+        not_before=cert.not_valid_before_utc,
+        not_after=cert.not_valid_after_utc,
+        issuer=cert.issuer.rfc4514_string(),
+    )

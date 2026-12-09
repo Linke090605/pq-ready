@@ -22,7 +22,7 @@ pip install -q --upgrade pip
 pip install -q -r requirements.txt || exit 1
 python --version
 
-echo "== 3/5 单元测试（现在应该是 25 failed）=="
+echo "== 3/5 单元测试（本地测试服务器还没开，有几条 skipped 是正常的）=="
 python -m pytest -q 2>&1 | tail -1
 
 echo "== 4/5 Git =="

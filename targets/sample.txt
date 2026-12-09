@@ -1,9 +1,10 @@
-# 每行一个域名，# 开头的是注释
-cloudflare.com
-google.com
+# 示例清单：一行一个主机名，# 后面是注释，[方括号] 是分类（可以不写）
+# 写主站的主机名（通常带 www）：根域名往往由另一台服务器应答
+www.cloudflare.com
+www.google.com
 github.com
-wikipedia.org
+www.wikipedia.org
 example.com
-apple.com
+www.apple.com
 drew.edu
-columbia.edu
+www.columbia.edu

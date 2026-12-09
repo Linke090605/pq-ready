@@ -1,0 +1,6 @@
+# 没有网络时的演示：先另开一个终端跑 bash tests/local_servers.sh
+
+[本地测试服务器]
+localhost:8443    # 支持后量子密钥交换
+localhost:8444    # 只有 TLS 1.3
+localhost:8445    # 只有 TLS 1.2

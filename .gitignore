@@ -15,3 +15,6 @@ reports/*
 
 # macOS 在 exFAT 硬盘上生成的隐藏文件
 ._*
+
+# pytest 的临时目录（系统临时目录用不了时，会建在项目文件夹里）
+pytest-of-*/

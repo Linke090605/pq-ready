@@ -1,0 +1,11 @@
+# 现场演示用：7 个网站，大约 15 秒扫完
+# 最后两行是同一所大学的根域名和主站，用来对比
+
+[演示]
+www.google.com
+www.whitehouse.gov
+www.chase.com
+github.com
+www.baidu.com
+stanford.edu
+www.stanford.edu
