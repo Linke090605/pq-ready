@@ -1,29 +1,60 @@
-"""握手检测：调用 OpenSSL 3.5+ 的 s_client，判断 TLS 1.3 和混合后量子密钥交换。
-
-第 1 周先在终端手动跑这些命令（tests/local_servers.sh 会打印示例），
-确认成功和失败时的输出长什么样，再动手写这里的代码。
-"""
+"""握手检测：调用 OpenSSL 3.5+ 的 s_client，判断 TLS 1.3 和混合后量子密钥交换。"""
 
 from __future__ import annotations
 
 import os
 import re
 import shutil
+import socket
 import subprocess
 from dataclasses import dataclass
 from functools import cache
 
-PQ_GROUP = "X25519MLKEM768"
+PQ_GROUP = "X25519MLKEM768"  # 最常见的混合组，OpenSSL 必须认识它
+PQ_CANDIDATES = (PQ_GROUP, "SecP256r1MLKEM768", "SecP384r1MLKEM1024")
+CLASSIC_GROUPS = "X25519:P-256:P-384"  # 只给传统组：用来排除“带后量子 key share 的 ClientHello 握不了手”
 MIN_OPENSSL = (3, 5)
+_CURVES = {"prime256v1": "P-256", "secp384r1": "P-384", "secp521r1": "P-521"}
 
 
 @dataclass
 class HandshakeResult:
     ok: bool  # 握手是否成功
-    detail: str = ""  # 成功：协商出的密钥交换组；失败：原因
+    detail: str = ""  # 失败时的原因
     # 失败的方式："alert" 服务器回了 TLS alert / "closed" 服务器直接关了连接 /
     # "timeout" 超时 / "other" 其他（连不上、连接被重置等）
     failure: str = ""
+    group: str = ""  # 成功时协商出的密钥交换组
+    sig: str = ""  # 成功时服务器握手签名用的算法，如 ecdsa_secp256r1_sha256
+    alert: int | None = None  # failure 是 "alert" 时的编号：40 握手失败，70 协议版本不支持
+
+    @property
+    def how(self) -> str:
+        """一句话结果，写进 CSV：ok / alert 40 / closed / timeout / other。"""
+        if self.ok:
+            return "ok"
+        return f"alert {self.alert}" if self.alert is not None else self.failure
+
+
+def negotiated_group(output: str) -> str:
+    """从 s_client 的输出里读出协商出的密钥交换组，读不到返回空字符串。
+
+    后量子混合组打印的是    Negotiated TLS1.3 group: X25519MLKEM768
+    传统组没有这一行，而是  Peer Temp Key: X25519, 253 bits
+                      或  Peer Temp Key: ECDH, prime256v1, 256 bits
+    """
+    m = re.search(r"Negotiated TLS1\.3 group: (\S+)", output)
+    if m:
+        return m[1]
+    m = re.search(r"(?:Peer|Server) Temp Key: (.+)", output)  # OpenSSL 3.2 之前叫 Server Temp Key
+    if not m:
+        return ""
+    parts = [part.strip() for part in m[1].split(",")]
+    if parts[0] == "ECDH" and len(parts) > 1:
+        return _CURVES.get(parts[1], parts[1])
+    if parts[0] == "DH" and len(parts) > 1:  # "DH, 2048 bits"
+        return "ffdhe" + parts[1].split()[0]
+    return parts[0]
 
 
 @cache  # 只找一次：批量扫描时每次握手都会调用它
@@ -56,6 +87,65 @@ def find_openssl() -> str:
     return path
 
 
+def command(host: str, port: int = 443, groups: str | None = None) -> list[str]:
+    """拼出一次握手要运行的命令。"""
+    cmd = [find_openssl(), "s_client", "-connect", f"{host}:{port}", "-servername", host, "-tls1_3"]
+    if groups:
+        cmd += ["-groups", groups]
+    return cmd
+
+
+@cache
+def pq_groups() -> tuple[str, ...]:
+    """这个 OpenSSL 认识哪些后量子混合组。不认识 X25519MLKEM768 就 raise RuntimeError。"""
+    with socket.socket() as s:  # 找一个肯定没人监听的端口
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    known = []
+    for group in PQ_CANDIDATES:
+        p = subprocess.run(command("127.0.0.1", port, group), input=b"", capture_output=True, timeout=10)
+        # 组名认识：会去连那个端口，然后报连接失败。不认识：还没连就报错退出。
+        if b"connect" in (p.stdout + p.stderr).lower():
+            known.append(group)
+    if PQ_GROUP not in known:
+        raise RuntimeError(f"这个 OpenSSL（{find_openssl()}）不认识 {PQ_GROUP}，测不了后量子密钥交换")
+    return tuple(known)
+
+
+def handshake_raw(
+    host: str,
+    port: int = 443,
+    *,
+    groups: str | None = None,
+    timeout: float = 10.0,
+) -> tuple[HandshakeResult, str]:
+    """握手一次，返回 (结果, OpenSSL 的原始输出)。原始输出给自检和排查用。"""
+    cmd = command(host, port, groups)
+    try:
+        # input=b"" 相当于 </dev/null：握手完就退出
+        p = subprocess.run(cmd, input=b"", capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return HandshakeResult(False, f"超时（{timeout:g} 秒）", "timeout"), f"$ {' '.join(cmd)}\n超时（{timeout:g} 秒）\n"
+
+    stdout, stderr = p.stdout.decode(errors="replace"), p.stderr.decode(errors="replace")
+    raw = f"$ {' '.join(cmd)}\n退出码 {p.returncode}\n--- 标准输出 ---\n{stdout}\n--- 错误输出 ---\n{stderr}\n"
+    if p.returncode == 0 and "New, TLSv1.3" in stdout + stderr:
+        sig = re.search(r"Peer signature type: (\S+)", stdout)
+        return HandshakeResult(True, group=negotiated_group(stdout), sig=sig[1] if sig else ""), raw
+
+    # 失败：从 OpenSSL 的报错里分清是哪一种（"Connecting to ..." 只是进度提示，不算报错）
+    err = [line for line in stderr.splitlines() if line.strip() and not line.startswith("Connecting to")]
+    error_line = next((line for line in err if ":error:" in line), "")
+    alert = re.search(r"SSL alert number (\d+)", error_line)
+    if alert:  # 服务器回了 TLS alert：明确拒绝
+        return HandshakeResult(False, error_line, "alert", alert=int(alert[1])), raw
+    if "unexpected eof while reading" in error_line:  # 服务器什么都没回就断开
+        return HandshakeResult(False, error_line, "closed"), raw
+    if p.returncode == 0:  # 服务器回了 close_notify 就断开：OpenSSL 不报错，退出码也是 0
+        return HandshakeResult(False, "服务器没握手就关闭了连接（close_notify）", "closed"), raw
+    return HandshakeResult(False, error_line or (err[-1] if err else f"退出码 {p.returncode}"), "other"), raw
+
+
 def handshake(
     host: str,
     port: int = 443,
@@ -65,45 +155,23 @@ def handshake(
 ) -> HandshakeResult:
     """强制 TLS 1.3，用 s_client 和 host 握手一次。
 
-    成功：退出码 0 且输出里有 "New, TLSv1.3"，detail 是协商出的密钥交换组。
+    成功：退出码 0 且输出里有 "New, TLSv1.3"，结果里带上协商出的组和握手签名算法。
     失败：ok=False，detail 是原因，failure 说明是哪一种失败（见 HandshakeResult）。
     自签名证书会打出 verify error，但不影响退出码。
     """
-    cmd = [find_openssl(), "s_client", "-connect", f"{host}:{port}", "-servername", host, "-tls1_3"]
-    if groups:
-        cmd += ["-groups", groups]
-    try:
-        # input=b"" 相当于 </dev/null：握手完就退出
-        p = subprocess.run(cmd, input=b"", capture_output=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return HandshakeResult(False, f"超时（{timeout:g} 秒）", "timeout")
-
-    out = (p.stdout + p.stderr).decode(errors="replace")
-    if p.returncode == 0 and "New, TLSv1.3" in out:
-        m = re.search(r"Negotiated TLS1\.3 group: (\S+)", out)
-        return HandshakeResult(True, m[1] if m else "")
-
-    # 失败：从 OpenSSL 的报错里分清是哪一种（"Connecting to ..." 只是进度提示，不算报错）
-    err = [
-        line
-        for line in p.stderr.decode(errors="replace").splitlines()
-        if line.strip() and not line.startswith("Connecting to")
-    ]
-    error_line = next((line for line in err if ":error:" in line), "")
-    if "SSL alert number" in error_line:  # 服务器回了 TLS alert：明确拒绝
-        return HandshakeResult(False, error_line, "alert")
-    if "unexpected eof while reading" in error_line:  # 服务器什么都没回就断开
-        return HandshakeResult(False, error_line, "closed")
-    if p.returncode == 0:  # 服务器回了 close_notify 就断开：OpenSSL 不报错，退出码也是 0
-        return HandshakeResult(False, "服务器没握手就关闭了连接（close_notify）", "closed")
-    return HandshakeResult(False, error_line or (err[-1] if err else f"退出码 {p.returncode}"), "other")
+    return handshake_raw(host, port, groups=groups, timeout=timeout)[0]
 
 
 def supports_tls13(host: str, port: int = 443) -> HandshakeResult:
-    """只要求 TLS 1.3，不限制密钥交换组。"""
+    """用 OpenSSL 默认的 ClientHello 握手（和新版浏览器一样，带后量子和传统两种 key share）。"""
     return handshake(host, port)
 
 
+def supports_tls13_classic(host: str, port: int = 443) -> HandshakeResult:
+    """只提供传统的密钥交换组。默认握手没测成时用它再确认一次 TLS 1.3。"""
+    return handshake(host, port, groups=CLASSIC_GROUPS)
+
+
 def supports_pq_kex(host: str, port: int = 443) -> HandshakeResult:
-    """只提供 X25519MLKEM768 一个组并强制 TLS 1.3：服务器不支持就会握手失败。"""
-    return handshake(host, port, groups=PQ_GROUP)
+    """只提供后量子混合组并强制 TLS 1.3：服务器一个都不支持就会握手失败。"""
+    return handshake(host, port, groups=":".join(pq_groups()))

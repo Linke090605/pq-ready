@@ -6,12 +6,12 @@ Give it a list of websites. It checks how far each one is from post-quantum migr
 
 Once a quantum computer can break RSA and elliptic curves, encrypted traffic recorded today can be decrypted ("harvest now, decrypt later"). The defense is post-quantum key exchange, which only exists in TLS 1.3. PQ-Ready checks four things:
 
-| Check | How | Points |
-| --- | --- | --- |
-| Post-quantum key exchange | Offer X25519MLKEM768 as the only key-exchange group and see whether a TLS 1.3 handshake completes | 50 |
-| TLS 1.3 | One handshake with TLS 1.3 forced | 20 |
-| Certificate lifetime | ≤ 47 days: 20, ≤ 100 days: 15, ≤ 200 days: 8 | 20 |
-| Certificate key | EC ≥ 256 bits or RSA ≥ 3072 bits: 10, RSA-2048: 5 | 10 |
+| Check                     | How                                                                                               | Points |
+| ------------------------- | ------------------------------------------------------------------------------------------------- | ------ |
+| Post-quantum key exchange | Offer only post-quantum hybrid groups (X25519MLKEM768 and two others) and see whether a TLS 1.3 handshake completes | 50     |
+| TLS 1.3                   | One handshake with TLS 1.3 forced                                                                 | 20     |
+| Certificate lifetime      | ≤ 47 days: 20, ≤ 100 days: 15, ≤ 200 days: 8                                                      | 20     |
+| Certificate key           | EC ≥ 256 bits or RSA ≥ 3072 bits: 10, RSA-2048: 5                                                 | 10     |
 
 Grades: A ≥ 85, B 65–84, C 40–64, D < 40.
 
@@ -39,9 +39,12 @@ brew install openssl@3
 python3 -m venv --copies .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
-python -m pqready scan targets/sample.txt -o results.csv   # 8 sites, about 15 seconds
-python -m pqready report results.csv -o reports/           # writes reports/report.md and three charts
+python -m pqready doctor
+python -m pqready scan targets/sample.txt -o results.csv
+python -m pqready report results.csv -o reports/
 ```
+
+The last three commands run a self-check (is OpenSSL right, try one site), scan 8 sample sites (about 15 seconds), and write `reports/report.md` with its charts.
 
 `bash setup_mac.sh` does the install, the environment and a self-check in one step.
 
@@ -52,7 +55,10 @@ Other systems: point the `PQREADY_OPENSSL` environment variable at an `openssl` 
 ```bash
 python -m pqready scan TARGETS_FILE -o results.csv
 python -m pqready report results.csv -o reports/
+python -m pqready doctor [SITE]
 ```
+
+`doctor` checks the environment and saves one site's raw handshake output to `doctor.txt`.
 
 The targets file has one hostname per line:
 
@@ -65,51 +71,55 @@ github.com
 localhost:8443        # a port is allowed
 ```
 
-List the hostname visitors actually use, usually the one with www. A root domain is often answered by a different server, and scanning it understates the site. `targets/sites50.txt` holds the 50 sites behind the sample results.
+You can list a root domain or the www host. A root domain is often answered by a different server, so the tool first requests the home page, follows a redirect between X and www.X, and measures the host it lands on (the `scanned_host` column). A redirect to any other hostname (a login page, an overseas site) is not followed, and that name is only recorded in the `redirect` column. When the main site is some other subdomain (home.treasury.gov, for example), list that host directly. `targets/sites50.txt` holds the 50 sites behind the sample results.
 
-`results.csv` has one row per site: the four checks, certificate details, score and grade. A non-empty `error` column means a step could not be measured, such as a handshake timeout. That check counts as unsupported and the row is worth rechecking. Unreachable sites get no score, and the reason is in the same column.
+`results.csv` has one row per site: the host that was measured, the CDN or hosting platform if recognized and the evidence for it (DNS alias, `Server` and `Via` headers), the four checks, the negotiated key-exchange group, the handshake signature algorithm, the certificate and its chain, score and grade. A non-empty `error` column means a step could not be measured, such as a handshake timeout. That check counts as unsupported and the row is worth rechecking. Unreachable sites get no score, and the reason is in the same column.
 
 ## How it measures
 
-Each site gets at most 3 connections, all ordinary TLS handshakes like a browser makes, with at least 1 second between sites:
+Each site gets three steps, all things a browser normally does, with at least 1 second between sites:
 
-1. Fetch the certificate with Python's `ssl` and read the key type, key size and lifetime.
-2. Handshake with `openssl s_client -tls1_3`. Success means TLS 1.3 is supported.
-3. Handshake again with `-groups X25519MLKEM768`. The client offers only that group, so success means the server supports it.
+1. Request the home page and read only the response headers. Follow redirects between X and www.X to the host visitors end up on. The same connection gives the certificate chain and protocol version, and the DNS name and headers are used to recognize a CDN. A site that cannot be reached is tried once more after a few seconds.
+2. Handshake with `openssl s_client -tls1_3`. The ClientHello carries both a post-quantum and a classical key share, like a current browser. Success means TLS 1.3 is supported, and the negotiated group and handshake signature algorithm are recorded.
+3. Handshake again offering only post-quantum hybrid groups (X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024). Success means the server supports at least one of them.
 
-A failed handshake is one of two things. If the server clearly refuses (it sends a TLS alert, or in step 3 it simply closes the connection), the check counts as unsupported. A timeout or a connection reset counts as not measured, and the reason goes into `error`.
+A failed handshake is one of two things. If the server clearly refuses (it sends a TLS alert, or in step 3 it simply closes the connection), the check counts as unsupported. A timeout or a connection reset counts as not measured, and the reason goes into `error`. A check that was not measured is tried once more in a different way: step 2 with a ClientHello that carries only classical groups, step 3 unchanged. The protocol version seen in step 1 counts too: if that visit used TLS 1.3, the site is counted as supporting TLS 1.3 even when step 2 did not complete, and `error` says so.
 
 ## Limits of the results
 
-- It scans the hostname in the list and does not follow redirects.
-- For a site behind a CDN it measures the CDN edge, not necessarily the site's own servers.
+- It follows redirects only between X and www.X (stanford.edu to www.stanford.edu), never to another subdomain or another domain.
+- For a site behind a CDN it measures the CDN edge, not necessarily the site's own servers. CDNs are recognized first from the name DNS finally points to and then from response headers, and an unrecognized CDN does not mean there is none.
 - Results depend on when and where you scan: many sites route visitors to different edges by location.
-- It only recognizes one hybrid group, X25519MLKEM768.
+- It only recognizes the three hybrid groups listed above.
 - Post-quantum key exchange is not the same as being post-quantum secure: certificates and handshake signatures still use classical algorithms.
 
 ## Tests
 
 ```bash
-bash tests/local_servers.sh   # terminal 1: three local test servers (post-quantum / TLS 1.3 only / TLS 1.2 only)
-python -m pytest -q           # terminal 2: runs all tests; a few are skipped when the test servers are not running
+bash tests/local_servers.sh
+python -m pytest -q
 ```
+
+Run the first command in one terminal. It starts four local test servers (post-quantum / TLS 1.3 only / TLS 1.2 only / another hybrid group). Run the second in another terminal. A few tests are skipped when the test servers are not running.
 
 ## Responsible use
 
-It only makes ordinary TLS handshakes, the same as a browser visit. No vulnerability scanning, no port scanning, no internal networks, and at least 1 second between sites.
+It only does what a browser visit does: it requests the home page (headers only, following at most 5 redirects) and makes a few ordinary TLS handshakes per site. No vulnerability scanning, no port scanning, no internal networks, and at least 1 second between sites.
 
 ## Project layout
 
 ```text
 pqready/
   __main__.py   command-line entry point
+  web.py        visits the home page: finds the main site, gets the certificate chain and headers, recognizes CDNs
   probe.py      handshake checks through openssl s_client
-  cert.py       fetches and parses the certificate
+  cert.py       parses the certificate and its chain
   score.py      scoring rules
   scan.py       batch scan: rate limit, recorded failure reasons, CSV output
   report.py     Markdown report and charts
+  doctor.py     environment self-check
 tests/          tests and the local test server script
-targets/        site lists: sample.txt (8 sites), sites50.txt (50 sites)
+targets/        site lists: sample.txt (8 sites), sites50.txt (50 sites), survey.txt (269 sites, with the source and selection rule for each category)
 docs/sample/    sample report
 ```
 

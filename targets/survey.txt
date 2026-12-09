@@ -1,0 +1,319 @@
+# PQ-Ready 调查清单：5 类，共 269 个网站（2026-12-09 整理）
+#
+# 第一轮的 50 个网站（targets/sites50.txt）全部保留，再按公开来源补充，每一类的来源和选法写在各自的小标题下面。
+# 同一类里，同一个二级域名（比如 usps.com、nih.gov）只取一个主机名；已经出现在别的分类里的网站不重复收。
+# 主机名怎么写：工具会把 X 和 www.X 当成同一个网站，跟着跳转走，所以多数只写了域名。
+# 主站是别的子域名的（比如 home.treasury.gov），直接写主站。
+# 扫描是从美国发起的，看到的是这些网站给美国访问者的那一面。
+
+[全球热门]
+# 来源：Similarweb 2026 年 8 月全球访问量前 50（Hostinger 整理的版本，已去掉成人和赌博网站）
+#       https://www.hostinger.com/in/tutorials/most-visited-websites-in-the-world/
+# 选法：前 50 全收；百度、哔哩哔哩归到 [中国网站]；gemini.google.com、news.yahoo.co.jp 和已有的 google、yahoo.co.jp 重复，不收。
+#       live.com 和 cloud.microsoft 写的是访问者实际使用的主机名。
+# 前 10 个是第一轮就有的（第一轮叫“科技”）；www.cloudflare.com 不在前 50 里，为了能和第一轮对比而保留。
+www.google.com
+www.cloudflare.com
+github.com
+www.apple.com
+www.microsoft.com
+www.amazon.com
+www.facebook.com
+www.wikipedia.org
+www.netflix.com
+www.reddit.com
+youtube.com
+instagram.com
+chatgpt.com
+x.com
+bing.com
+tiktok.com
+whatsapp.com
+yahoo.co.jp
+yahoo.com
+yandex.ru
+linkedin.com
+pinterest.com
+naver.com
+m365.cloud.microsoft
+outlook.live.com
+temu.com
+twitch.tv
+dzen.ru
+weather.com
+vk.ru
+claude.ai
+canva.com
+samsung.com
+fandom.com
+duckduckgo.com
+mail.ru
+globo.com
+booking.com
+t.me
+ebay.com
+brave.com
+discord.com
+imdb.com
+nytimes.com
+aliexpress.com
+ozon.ru
+roblox.com
+
+[金融]
+# 来源：美联储《Large Commercial Banks》，截至 2026-06-30，按合并资产排名
+#       https://www.federalreserve.gov/releases/lbr/current/
+# 选法：前 46 名，同一个集团只算一次（第 17 名摩根士丹利私人银行和第 11 名是同一家），共 45 家银行。
+#       另外保留第一轮就有的 5 家非银行金融公司（富达、嘉信、PayPal、纳斯达克、Coinbase）。
+# 前 10 个是第一轮就有的。银行名单只给了名字，网址是按银行官网填的。
+www.chase.com
+www.bankofamerica.com
+www.wellsfargo.com
+www.citi.com
+www.goldmansachs.com
+www.fidelity.com
+www.schwab.com
+www.paypal.com
+www.nasdaq.com
+www.coinbase.com
+usbank.com
+capitalone.com
+pnc.com
+truist.com
+bny.com
+morganstanley.com
+statestreet.com
+td.com
+53.com
+huntington.com
+bmo.com
+firstcitizens.com
+citizensbank.com
+mtb.com
+americanexpress.com
+key.com
+ally.com
+northerntrust.com
+www.us.hsbc.com
+regions.com
+pnfp.com
+ubs.com
+santanderbank.com
+cnb.com
+westernalliancebancorporation.com
+zionsbank.com
+flagstar.com
+websterbank.com
+eastwestbank.com
+firsthorizon.com
+oldnational.com
+umb.com
+southstatebank.com
+us.cibc.com
+valley.com
+columbiabank.com
+sofi.com
+frostbank.com
+bokf.com
+associatedbank.com
+
+[大学]
+# 来源：美国大学协会（AAU）的美国成员，名单取自堪萨斯大学整理的成员页（公立 39 所、私立 32 所）
+#       https://aire.ku.edu/aau-members
+# 选法：71 所全收，加上 Drew University（作者的学校，不是 AAU 成员）。
+# 前 10 个是第一轮就有的。
+drew.edu
+www.columbia.edu
+www.mit.edu
+www.harvard.edu
+www.stanford.edu
+www.princeton.edu
+www.yale.edu
+www.berkeley.edu
+www.nyu.edu
+www.rutgers.edu
+# 公立
+asu.edu
+gatech.edu
+iu.edu
+msu.edu
+osu.edu
+psu.edu
+purdue.edu
+stonybrook.edu
+tamu.edu
+buffalo.edu
+uab.edu
+arizona.edu
+ucdavis.edu
+uci.edu
+ucla.edu
+ucsd.edu
+ucr.edu
+ucsb.edu
+ucsc.edu
+colorado.edu
+ufl.edu
+illinois.edu
+uiowa.edu
+ku.edu
+umd.edu
+umich.edu
+twin-cities.umn.edu
+missouri.edu
+unc.edu
+uoregon.edu
+pitt.edu
+usf.edu
+utexas.edu
+utah.edu
+virginia.edu
+washington.edu
+wisc.edu
+# 私立
+bu.edu
+brandeis.edu
+brown.edu
+caltech.edu
+cmu.edu
+case.edu
+cornell.edu
+home.dartmouth.edu
+duke.edu
+emory.edu
+gwu.edu
+georgetown.edu
+jhu.edu
+northwestern.edu
+rice.edu
+tufts.edu
+tulane.edu
+uchicago.edu
+welcome.miami.edu
+nd.edu
+upenn.edu
+rochester.edu
+usc.edu
+vanderbilt.edu
+washu.edu
+
+[美国政府]
+# 来源：analytics.usa.gov（联邦政府网站访问统计）近 30 天各主机名访问量，2026-12-09 取
+#       https://analytics.usa.gov/data/live/all-domains-30-days.csv
+# 选法：按访问量从高到低，每个二级域名只取排名最靠前的主机名，跳过第一轮已有的，取到凑满 50 个为止（新增 40 个）。
+# 前 10 个是第一轮就有的。
+www.whitehouse.gov
+www.usa.gov
+www.nist.gov
+www.cisa.gov
+www.irs.gov
+www.ssa.gov
+www.nasa.gov
+www.state.gov
+home.treasury.gov
+www.cdc.gov
+tools.usps.com
+ncbi.nlm.nih.gov
+forecast.weather.gov
+medlineplus.gov
+secure.login.gov
+usajobs.gov
+va.gov
+studentaid.gov
+uscis.gov
+nps.gov
+fda.gov
+sec.gov
+justice.gov
+tsp.gov
+cancer.gov
+esta.cbp.dhs.gov
+healthcare.gov
+bls.gov
+medicare.gov
+epa.gov
+sam.gov
+tsa.gov
+earthquake.usgs.gov
+cbp.gov
+cms.gov
+nsopw.gov
+ecfr.gov
+census.gov
+opm.gov
+noaa.gov
+archives.gov
+dol.gov
+osha.gov
+gsaadvantage.gov
+energy.gov
+federalregister.gov
+fbi.gov
+bop.gov
+nhtsa.gov
+fs.usda.gov
+
+[中国网站]
+# 来源：没有找到可以直接引用的公开访问量排名，这一类是按行业挑的，不是抽样：
+#       10 个行业各 5 个常见的大网站。结论只能说“这 50 个网站”，不能代表全部中国网站。
+# 带 * 的 10 个是第一轮就有的。
+# 搜索和门户
+www.baidu.com         # *
+www.qq.com            # *
+www.163.com           # *
+www.sina.com.cn
+www.sohu.com
+# 电商
+www.taobao.com        # *
+www.jd.com            # *
+www.tmall.com
+www.pinduoduo.com
+www.1688.com
+# 社交和社区
+weibo.com             # *
+www.zhihu.com         # *
+www.douban.com
+www.xiaohongshu.com
+www.douyin.com
+# 视频
+www.bilibili.com      # *
+www.iqiyi.com
+www.youku.com
+www.kuaishou.com
+www.mgtv.com
+# 金融和支付
+www.alipay.com        # *
+www.icbc.com.cn
+www.ccb.com
+www.boc.cn
+www.cmbchina.com
+# 科技公司和云
+www.aliyun.com
+cloud.tencent.com
+www.huawei.com
+www.mi.com
+www.bytedance.com
+# 出行和生活
+www.ctrip.com
+www.12306.cn
+www.meituan.com
+www.amap.com
+www.58.com
+# 新闻媒体
+www.people.com.cn
+www.news.cn
+www.cctv.com
+www.thepaper.cn
+www.ifeng.com
+# 政务
+www.gov.cn
+www.beijing.gov.cn
+www.shanghai.gov.cn
+www.mfa.gov.cn
+www.pbc.gov.cn
+# 高校
+www.tsinghua.edu.cn   # *
+www.pku.edu.cn
+www.fudan.edu.cn
+www.sjtu.edu.cn
+www.zju.edu.cn

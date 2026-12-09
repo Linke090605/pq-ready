@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# 本地起三台测试服务器，用来验证检测结果对不对：
-#   8443：TLS 1.3，支持 X25519MLKEM768   应判为：TLS 1.3 支持，后量子支持
-#   8444：TLS 1.3，只有 X25519           应判为：TLS 1.3 支持，后量子不支持
-#   8445：只有 TLS 1.2                    应判为：TLS 1.3 不支持，后量子不支持
+# 本地起四台测试服务器，用来验证检测结果对不对：
+#   8443：TLS 1.3，支持 X25519MLKEM768      应判为：TLS 1.3 支持，后量子支持
+#   8444：TLS 1.3，只有传统组（X25519、P-256）应判为：TLS 1.3 支持，后量子不支持
+#   8445：只有 TLS 1.2                       应判为：TLS 1.3 不支持，后量子不支持
+#   8446：TLS 1.3，支持 SecP256r1MLKEM768   应判为：后量子支持（用的是另一个混合组）
 # 按 Ctrl+C 一起关掉。
 
 OPENSSL="${PQREADY_OPENSSL:-$(brew --prefix openssl@3 2>/dev/null)/bin/openssl}"
@@ -39,8 +40,9 @@ start() {
 }
 
 start 8443 -tls1_3 -groups X25519MLKEM768:X25519
-start 8444 -tls1_3 -groups X25519
+start 8444 -tls1_3 -groups X25519:P-256
 start 8445 -tls1_2
+start 8446 -tls1_3 -groups SecP256r1MLKEM768:X25519
 
 sleep 1
 echo

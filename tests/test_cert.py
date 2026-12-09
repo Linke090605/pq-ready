@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
 from cryptography.x509.oid import NameOID
 
-from pqready.cert import fetch_cert_pem, parse_cert
+from pqready.cert import chain_keys, fetch_cert_pem, parse_cert, parse_der
 
 # 第 1 周记下的 google.com 证书时间
 NOT_BEFORE = datetime(2026, 11, 3, 8, 26, 50, tzinfo=timezone.utc)
@@ -62,6 +62,29 @@ def test_lifetime_counts_both_ends():
     # RFC 5280：notBefore 和 notAfter 这两秒都算有效期，所以差值要 +1 秒，这张正好 84 天
     info = parse_cert(make_pem(ec.generate_private_key(ec.SECP256R1())))
     assert info.lifetime_days == 84
+
+
+def to_der(pem):
+    return x509.load_pem_x509_certificate(pem.encode()).public_bytes(serialization.Encoding.DER)
+
+
+def test_der_and_signature_algorithm():
+    # 握手时服务器发来的是 DER 格式；sig_alg 是签发者给这张证书签名用的算法
+    info = parse_der(to_der(make_pem(ec.generate_private_key(ec.SECP256R1()))))
+    assert (info.key_type, info.key_bits, info.sig_alg) == ("EC", 256, "ecdsa-with-SHA256")
+    info = parse_der(to_der(make_pem(rsa.generate_private_key(65537, 2048))))
+    assert (info.key_type, info.key_bits, info.sig_alg) == ("RSA", 2048, "sha256WithRSAEncryption")
+
+
+def test_chain_keys():
+    ders = [to_der(make_pem(key)) for key in (
+        ec.generate_private_key(ec.SECP256R1()),
+        ec.generate_private_key(ec.SECP384R1()),
+        rsa.generate_private_key(65537, 2048),
+    )]
+    assert chain_keys(ders) == "EC 256 / EC 384 / RSA 2048"
+    assert chain_keys([ders[0], b"not a certificate"]) == "EC 256 / ?"  # 解析不了的那张记成 ?
+    assert chain_keys([]) == ""
 
 
 def _port_open(port):

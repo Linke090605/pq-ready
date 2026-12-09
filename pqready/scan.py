@@ -1,22 +1,23 @@
-"""批量扫描：逐个域名做检测，限速、超时、失败记录原因，最后写成 CSV。"""
+"""批量扫描：逐个域名做检测，限速、失败记录原因，最后写成 CSV。"""
 
 from __future__ import annotations
 
 import csv
 import re
-import socket
-import ssl
 import time
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
-from . import cert, probe, score
+from . import cert, probe, score, web
 
 COLUMNS = [
-    "host", "category", "tls13", "pq_kex", "key_type", "key_bits", "curve",
-    "cert_lifetime_days", "days_left", "issuer", "score", "grade", "error", "scanned_at",
+    "host", "category", "scanned_host", "redirect", "cdn", "cname", "server", "via",
+    "tls13", "tls_version", "pq_kex", "pq_group", "default_group", "sig_alg",
+    "key_type", "key_bits", "curve", "cert_lifetime_days", "days_left", "issuer", "chain",
+    "score", "grade", "tls13_how", "pq_how", "error", "scanned_at",
 ]
 MIN_DELAY = 1.0  # 两个域名之间至少间隔 1 秒
+RETRY_WAIT = 3.0  # 连不上时等几秒再试一次
 _TARGET = re.compile(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d{1,5})?")
 
 
@@ -50,50 +51,75 @@ def read_targets(path: str) -> list[str]:
     return [target for target, _ in _read(path)]
 
 
-def _why(e: OSError) -> str:
-    """把连接异常翻译成一句原因。"""
-    if isinstance(e, socket.gaierror):
-        return "域名解析失败"
-    if isinstance(e, TimeoutError):
-        return "超时"
-    if isinstance(e, ConnectionRefusedError):
-        return "拒绝连接"
-    if isinstance(e, ConnectionResetError):
-        return "连接被重置"
-    return e.strerror or str(e) or type(e).__name__
-
-
 def scan_one(host: str, port: int = 443) -> dict:
     """检测一个域名，返回一行结果（dict，键是 COLUMNS；category 由 scan_file 填）。
 
+    先像浏览器一样访问一次，找到访问者最后落在的主机（scanned_host），后面测的都是它。
     - 连不上：只填 host 和 error，不打分
     - 服务器明确回绝握手：算“不支持”，不算出错
     - 握手超时、连接被重置等没测成的情况：那一项按不支持算，原因写进 error
+    - OpenSSL 的握手没成功，但访问首页时协商出的就是 TLS 1.3：按支持算，也写进 error
     """
     row = dict.fromkeys(COLUMNS, "")
     row["host"] = host if port == 443 else f"{host}:{port}"
     row["scanned_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     errors: list[str] = []
 
-    # 1. 证书（顺便确认连得上）
-    info = None
-    try:
-        info = cert.parse_cert(cert.fetch_cert_pem(host, port))
-    except ssl.SSLError as e:  # 连上了，但 TLS 握手没成
-        errors.append(f"证书：{getattr(e, 'reason', None) or e.strerror or e}")
-    except OSError as e:  # 域名解析失败、拒绝连接、超时：后面不用测了
-        row["error"] = f"连不上：{_why(e)}"
+    # 1. 访问首页：找到主站，顺便拿到证书链、协议版本和响应头
+    v = web.visit(host, port)
+    if v.unreachable:  # 域名解析失败、连接超时可能只是一时的（实测 www.berkeley.edu 出现过）：等几秒再试一次
+        time.sleep(RETRY_WAIT)
+        v = web.visit(host, port)
+    row["redirect"] = v.redirect
+    if v.unreachable:
+        row["error"] = f"连不上：{v.error}"
         return row
-    except Exception as e:  # 证书解析不了
-        errors.append(f"证书：{type(e).__name__}: {e}")
+    name, _, number = v.host.partition(":")
+    port = int(number or 443)
+    row["scanned_host"] = v.host
+    row["cdn"] = web.detect_cdn(v.headers, v.cname)
+    # 认 CDN 的依据也记下来：DNS 别名最终指向的名字（没有别名就空着）、Server 和 Via 响应头
+    row["cname"] = v.cname if v.cname != name else ""
+    row["server"] = v.headers.get("server", "")[:60]
+    row["via"] = v.headers.get("via", "")[:80]
+    row["tls_version"] = v.tls_version
+    info = None
+    if v.chain:
+        try:
+            info = cert.parse_der(v.chain[0])
+            row["chain"] = cert.chain_keys(v.chain)
+        except Exception as e:  # 证书解析不了
+            errors.append(f"证书：{type(e).__name__}: {e}")
+    else:
+        errors.append(f"证书：{v.error}")
 
-    # 2. 两次握手：先不限制密钥交换组，再只给后量子组
-    tls13 = probe.supports_tls13(host, port)
-    pq = probe.supports_pq_kex(host, port) if tls13.ok else None
+    # 2. TLS 1.3：先用默认的 ClientHello（带后量子和传统两种 key share，和新版浏览器一样）
+    tls13 = probe.supports_tls13(name, port)
+    default_group = tls13.group
+    if not tls13.ok and tls13.failure != "alert":
+        # 没测成。换成只带传统组的小 ClientHello 再试，排除“服务器处理不了带后量子的大 ClientHello”
+        classic = probe.supports_tls13_classic(name, port)
+        if classic.ok:
+            errors.append(f"默认握手失败（{tls13.detail}），只给传统密钥交换组才成功")
+        if classic.ok or classic.failure == "alert":
+            tls13 = classic
+    # 第 1 步访问首页时 Python 自己也握了一次手：它协商出 TLS 1.3，就说明服务器支持
+    seen_tls13 = v.tls_version == "TLSv1.3"
+    has_tls13 = tls13.ok or seen_tls13
+    if seen_tls13 and not tls13.ok:
+        errors.append(f"OpenSSL 的握手没成功（{tls13.detail}），但访问首页时用的就是 TLS 1.3，按支持算")
+
+    # 3. 后量子：只给后量子混合组。没测成（超时、连接被重置）可能只是网络抖动，再试一次
+    pq = None
+    if has_tls13:
+        pq = probe.supports_pq_kex(name, port)
+        if not pq.ok and pq.failure in ("timeout", "other"):
+            pq = probe.supports_pq_kex(name, port)
+
     # 什么算“明确不支持”：服务器回了 TLS alert。
-    # 后量子那次还多一种：TLS 1.3 刚握手成功，只换了密钥交换组，服务器就直接关连接。
-    tls13_clear = tls13.ok or tls13.failure == "alert"
-    pq_clear = pq is None or pq.ok or pq.failure in ("alert", "closed")
+    # 后量子那次还多一种：OpenSSL 刚用 TLS 1.3 握手成功，只换了密钥交换组，服务器就直接关连接。
+    tls13_clear = has_tls13 or tls13.failure == "alert"
+    pq_clear = pq is None or pq.ok or pq.failure == "alert" or (pq.failure == "closed" and tls13.ok)
     if not tls13_clear:
         errors.append(f"TLS 1.3 握手：{tls13.detail}")
     if not pq_clear:
@@ -103,9 +129,14 @@ def scan_one(host: str, port: int = 443) -> dict:
     if info is None and not tls13_clear:
         return row  # 证书和握手都没测成：不打分
 
-    # 3. 填表、打分
-    row["tls13"] = tls13.ok
+    # 4. 填表、打分
+    row["tls13"] = has_tls13
+    row["tls13_how"] = tls13.how  # OpenSSL 那次握手的结果；和 tls13 对不上时看 error
+    row["default_group"] = default_group
+    row["sig_alg"] = tls13.sig
     row["pq_kex"] = bool(pq and pq.ok)
+    row["pq_how"] = pq.how if pq else ""
+    row["pq_group"] = pq.group if pq else ""
     if info:
         row["key_type"] = info.key_type
         row["key_bits"] = info.key_bits
@@ -126,19 +157,20 @@ def scan_one(host: str, port: int = 443) -> dict:
 
 
 def _summary(row: dict) -> str:
-    """一行进度：四项结果和总分。"""
+    """一行进度：实际测的主机（和清单里写的不一样时）、四项结果和总分。"""
+    where = f"→ {row['scanned_host']}  " if row["scanned_host"] not in ("", row["host"]) else ""
     if row["score"] == "":
-        return f"没测成：{row['error']}"
+        return f"{where}没测成：{row['error']}"
     mark = {True: "✓", False: "✗"}
     cert_part = f"证书 {row['cert_lifetime_days']} 天  {row['key_type']} {row['key_bits']}" if row["key_type"] else "证书 ?"
-    text = f"TLS 1.3 {mark[row['tls13']]}  后量子 {mark[row['pq_kex']]}  {cert_part}  → {row['score']} {row['grade']}"
+    text = f"{where}TLS 1.3 {mark[row['tls13']]}  后量子 {mark[row['pq_kex']]}  {cert_part}  → {row['score']} {row['grade']}"
     return f"{text}  （{row['error']}）" if row["error"] else text
 
 
 def scan_file(targets_path: str, output_csv: str, delay: float = 1.0) -> None:
     """扫描整个列表并写 CSV。两个域名之间至少间隔 1 秒，扫完一个写一行。"""
     targets = _read(targets_path)
-    probe.find_openssl()  # 一开始就检查 OpenSSL 版本，不合格直接报错，免得整批都被误判
+    probe.pq_groups()  # 一开始就检查 OpenSSL：版本不够或不认识后量子组直接报错，免得整批都被误判
     delay = max(delay, MIN_DELAY)
 
     failed = 0

@@ -1,26 +1,27 @@
-"""第 3 周验收：scan.py。
+"""验收：scan.py。
 
-前面的测试不联网：用假的握手结果和假的证书，只测 scan.py 自己的逻辑。
+前面的测试不联网：用假的访问结果、握手结果和证书，只测 scan.py 自己的逻辑。
 最后几条连本地测试服务器（要先另开终端跑 bash tests/local_servers.sh），没开会被跳过。
 """
 
 import csv
 import re
 import socket
-import ssl
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from pqready import cert, probe, scan
+from pqready import cert, probe, scan, web
 from pqready.__main__ import main
 from pqready.cert import CertInfo
 from pqready.probe import HandshakeResult
+from pqready.web import Visit
 
-OK = HandshakeResult(True, "X25519MLKEM768")
-# 握手失败的三种方式（见 probe.HandshakeResult.failure）
-REFUSED = HandshakeResult(False, "40E7:error:0A000410:SSL routines:ssl3_read_bytes:ssl/tls alert handshake failure:rec_layer_s3.c:916:SSL alert number 40", "alert")
-NO_TLS13 = HandshakeResult(False, "40E7:error:0A00042E:SSL routines:ssl3_read_bytes:tlsv1 alert protocol version:rec_layer_s3.c:916:SSL alert number 70", "alert")
+OK = HandshakeResult(True, group="X25519MLKEM768", sig="ecdsa_secp256r1_sha256")
+CLASSIC_OK = HandshakeResult(True, group="X25519", sig="rsa_pss_rsae_sha256")
+# 握手失败的几种方式（见 probe.HandshakeResult.failure）
+REFUSED = HandshakeResult(False, "…ssl/tls alert handshake failure…SSL alert number 40", "alert", alert=40)
+NO_TLS13 = HandshakeResult(False, "…tlsv1 alert protocol version…SSL alert number 70", "alert", alert=70)
 CLOSED = HandshakeResult(False, "服务器没握手就关闭了连接（close_notify）", "closed")
 TIMEOUT = HandshakeResult(False, "超时（10 秒）", "timeout")
 
@@ -31,29 +32,42 @@ def make_info(days=84, key_type="EC", bits=256, curve="secp256r1"):
     return CertInfo(key_type, bits, curve, start, start + timedelta(days=days, seconds=-1), "CN=Test CA")
 
 
-def install(monkeypatch, tls13, pq, info):
-    """换上假的检测函数。info 是 CertInfo，或者取证书时要抛出的异常。返回调用记录。"""
+def site(host="example.com", **kw):
+    """一次成功的访问：拿到了两张证书（网站自己的 + 上一级的）。"""
+    base = dict(tls_version="TLSv1.3", chain=[b"leaf", b"ca"], headers={"server": "nginx"}, cname=host)
+    base.update(kw)
+    return Visit(host=host, **base)
+
+
+def install(monkeypatch, visit, tls13, pq, info=None, *, classic=None):
+    """换上假的检测函数，返回调用记录。visit、tls13、pq、classic 可以是一个结果，也可以是依次返回的列表。"""
     calls = []
+    visits = list(visit) if isinstance(visit, list) else None
+    monkeypatch.setattr(scan, "RETRY_WAIT", 0)
 
-    def fetch(host, port=443, timeout=10.0):
-        calls.append("cert")
-        if isinstance(info, Exception):
-            raise info
-        return "PEM"
+    def answers(name, value):
+        queue = list(value) if isinstance(value, list) else None
 
-    def tls13_check(host, port=443):
-        calls.append("tls13")
-        return tls13
+        def check(host, port=443):
+            calls.append((name, host, port))
+            return queue.pop(0) if queue is not None else value
 
-    def pq_check(host, port=443):
-        calls.append("pq")
-        return pq
+        return check
 
-    monkeypatch.setattr(cert, "fetch_cert_pem", fetch)
-    monkeypatch.setattr(cert, "parse_cert", lambda pem: info)
-    monkeypatch.setattr(probe, "supports_tls13", tls13_check)
-    monkeypatch.setattr(probe, "supports_pq_kex", pq_check)
+    def fake_visit(host, port=443, timeout=10.0):
+        calls.append(("visit", host, port))
+        return visits.pop(0) if visits is not None else visit
+
+    monkeypatch.setattr(web, "visit", fake_visit)
+    monkeypatch.setattr(cert, "parse_der", lambda der: info)
+    monkeypatch.setattr(probe, "supports_tls13", answers("tls13", tls13))
+    monkeypatch.setattr(probe, "supports_tls13_classic", answers("classic", classic))
+    monkeypatch.setattr(probe, "supports_pq_kex", answers("pq", pq))
     return calls
+
+
+def steps(calls):
+    return [name for name, _, _ in calls]
 
 
 # ---------- read_targets ----------
@@ -78,98 +92,189 @@ def test_read_targets_rejects_bad_line(tmp_path):
 # ---------- scan_one：不联网 ----------
 
 def test_pq_site(monkeypatch):
-    install(monkeypatch, OK, OK, make_info(days=84))
+    visit = site(headers={"cf-ray": "abc-EWR", "server": "cloudflare"})
+    calls = install(monkeypatch, visit, OK, OK, make_info(days=84))
     row = scan.scan_one("example.com")
     assert list(row) == scan.COLUMNS
+    assert steps(calls) == ["visit", "tls13", "pq"]
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", row.pop("scanned_at"))
     assert row == {
-        "host": "example.com", "category": "", "tls13": True, "pq_kex": True,
+        "host": "example.com", "category": "", "scanned_host": "example.com", "redirect": "", "cdn": "Cloudflare",
+        "cname": "", "server": "cloudflare", "via": "",
+        "tls13": True, "tls_version": "TLSv1.3", "pq_kex": True, "pq_group": "X25519MLKEM768",
+        "default_group": "X25519MLKEM768", "sig_alg": "ecdsa_secp256r1_sha256",
         "key_type": "EC", "key_bits": 256, "curve": "secp256r1",
-        "cert_lifetime_days": 84, "days_left": 73, "issuer": "CN=Test CA",
-        "score": 95, "grade": "A", "error": "",
+        "cert_lifetime_days": 84, "days_left": 73, "issuer": "CN=Test CA", "chain": "EC 256 / EC 256",
+        "score": 95, "grade": "A", "tls13_how": "ok", "pq_how": "ok", "error": "",
     }
 
 
-@pytest.mark.parametrize("pq", [REFUSED, CLOSED], ids=["alert", "closed"])
-def test_clear_refusal_is_not_an_error(monkeypatch, pq):
+def test_main_site_is_scanned_instead_of_root_domain(monkeypatch):
+    # 清单里写 stanford.edu，访问时被带到 www.stanford.edu：握手测的是后者，两个名字都记下来
+    calls = install(monkeypatch, site("www.stanford.edu"), OK, OK, make_info())
+    row = scan.scan_one("stanford.edu")
+    assert (row["host"], row["scanned_host"]) == ("stanford.edu", "www.stanford.edu")
+    assert calls == [("visit", "stanford.edu", 443), ("tls13", "www.stanford.edu", 443), ("pq", "www.stanford.edu", 443)]
+
+
+def test_cdn_evidence_is_recorded(monkeypatch):
+    # 认 CDN 的依据原样记下来：DNS 别名、Server、Via（太长的截短）
+    visit = site("www.example.edu", cname="e1234.dscb.akamaiedge.net", headers={"server": "nginx", "via": "1.1 " + "v" * 200})
+    install(monkeypatch, visit, OK, OK, make_info())
+    row = scan.scan_one("example.edu")
+    assert (row["cdn"], row["cname"], row["server"]) == ("Akamai", "e1234.dscb.akamaiedge.net", "nginx")
+    assert row["via"].startswith("1.1 vvv") and len(row["via"]) == 80
+
+
+def test_port_is_kept(monkeypatch):
+    calls = install(monkeypatch, site("localhost:8443"), OK, OK, make_info())
+    row = scan.scan_one("localhost", 8443)
+    assert (row["host"], row["scanned_host"]) == ("localhost:8443", "localhost:8443")
+    assert calls[1:] == [("tls13", "localhost", 8443), ("pq", "localhost", 8443)]
+
+
+@pytest.mark.parametrize("pq, how", [(REFUSED, "alert 40"), (CLOSED, "closed")], ids=["alert", "closed"])
+def test_clear_refusal_is_not_an_error(monkeypatch, pq, how):
     # TLS 1.3 握手成功，只给后量子组时服务器回 alert 或直接关连接：明确不支持，不算出错
-    install(monkeypatch, OK, pq, make_info(days=90))
+    calls = install(monkeypatch, site(), OK, pq, make_info(days=90))
     row = scan.scan_one("example.com")
-    assert (row["tls13"], row["pq_kex"], row["score"], row["grade"]) == (True, False, 45, "C")
-    assert row["error"] == ""
+    assert steps(calls) == ["visit", "tls13", "pq"]  # 明确的拒绝不用重试
+    assert (row["tls13"], row["pq_kex"], row["pq_how"], row["pq_group"]) == (True, False, how, "")
+    assert (row["score"], row["grade"], row["error"]) == (45, "C", "")
 
 
-def test_pq_timeout_is_recorded(monkeypatch):
-    install(monkeypatch, OK, TIMEOUT, make_info(days=90))
+def test_pq_timeout_is_retried_then_recorded(monkeypatch):
+    calls = install(monkeypatch, site(), OK, TIMEOUT, make_info(days=90))
     row = scan.scan_one("example.com")
-    assert (row["pq_kex"], row["score"]) == (False, 45)
+    assert steps(calls) == ["visit", "tls13", "pq", "pq"]
+    assert (row["pq_kex"], row["pq_how"], row["score"]) == (False, "timeout", 45)
     assert row["error"] == "后量子握手：超时（10 秒）"
 
 
-def test_no_tls13_skips_pq_handshake(monkeypatch):
-    calls = install(monkeypatch, NO_TLS13, OK, make_info(days=199, key_type="RSA", bits=2048, curve=None))
+def test_pq_retry_can_succeed(monkeypatch):
+    calls = install(monkeypatch, site(), OK, [TIMEOUT, OK], make_info(days=90))
     row = scan.scan_one("example.com")
-    assert calls == ["cert", "tls13"]
-    assert (row["tls13"], row["pq_kex"], row["curve"], row["score"], row["grade"]) == (False, False, "", 13, "D")
-    assert row["error"] == ""
+    assert steps(calls) == ["visit", "tls13", "pq", "pq"]
+    assert (row["pq_kex"], row["pq_how"], row["score"], row["error"]) == (True, "ok", 95, "")
 
 
-def test_tls13_closed_is_recorded(monkeypatch):
-    # 第一次握手服务器就直接关连接：说不清是不支持 TLS 1.3 还是别的原因，记下来待复查
-    install(monkeypatch, CLOSED, OK, make_info(days=90))
+def test_no_tls13_skips_the_other_handshakes(monkeypatch):
+    info = make_info(days=199, key_type="RSA", bits=2048, curve=None)
+    calls = install(monkeypatch, site(tls_version="TLSv1.2"), NO_TLS13, OK, info)
     row = scan.scan_one("example.com")
-    assert (row["tls13"], row["score"]) == (False, 25)
-    assert row["error"].startswith("TLS 1.3 握手：")
+    assert steps(calls) == ["visit", "tls13"]
+    assert (row["tls13"], row["tls13_how"], row["tls_version"]) == (False, "alert 70", "TLSv1.2")
+    assert (row["pq_kex"], row["pq_how"], row["default_group"], row["sig_alg"]) == (False, "", "", "")
+    assert (row["curve"], row["score"], row["grade"], row["error"]) == ("", 13, "D", "")
+
+
+def test_big_client_hello_fails_but_classic_works(monkeypatch):
+    # 默认的 ClientHello（带后量子 key share）超时，只给传统组就成功：TLS 1.3 是支持的，这件事记进 error
+    calls = install(monkeypatch, site(), TIMEOUT, REFUSED, make_info(days=90), classic=CLASSIC_OK)
+    row = scan.scan_one("example.com")
+    assert steps(calls) == ["visit", "tls13", "classic", "pq"]
+    assert (row["tls13"], row["tls13_how"], row["default_group"], row["sig_alg"]) == (True, "ok", "", "rsa_pss_rsae_sha256")
+    assert (row["pq_kex"], row["score"]) == (False, 45)
+    assert row["error"] == "默认握手失败（超时（10 秒）），只给传统密钥交换组才成功"
+
+
+def test_classic_handshake_settles_no_tls13(monkeypatch):
+    # 默认握手被直接关连接（说不清原因），只给传统组时服务器明确回了“协议版本不支持”：就是不支持 TLS 1.3
+    calls = install(monkeypatch, site(tls_version="TLSv1.2"), CLOSED, OK, make_info(days=90), classic=NO_TLS13)
+    row = scan.scan_one("example.com")
+    assert steps(calls) == ["visit", "tls13", "classic"]
+    assert (row["tls13"], row["tls13_how"], row["score"], row["error"]) == (False, "alert 70", 25, "")
+
+
+def test_tls13_not_measured_is_recorded(monkeypatch):
+    # 访问首页时用的是 TLS 1.2，OpenSSL 的两种握手又都没测成：TLS 1.3 按不支持算，原因记下来待复查
+    calls = install(monkeypatch, site(tls_version="TLSv1.2"), TIMEOUT, OK, make_info(days=90), classic=CLOSED)
+    row = scan.scan_one("example.com")
+    assert steps(calls) == ["visit", "tls13", "classic"]
+    assert (row["tls13"], row["tls13_how"], row["score"]) == (False, "timeout", 25)
+    assert row["error"] == "TLS 1.3 握手：超时（10 秒）"
+
+
+def test_visit_is_second_evidence_of_tls13(monkeypatch):
+    # OpenSSL 的握手都没成，但访问首页时协商出的就是 TLS 1.3：按支持算，后量子照样去测，两件事都记进 error
+    calls = install(monkeypatch, site(), TIMEOUT, TIMEOUT, make_info(days=90), classic=TIMEOUT)
+    row = scan.scan_one("example.com")
+    assert steps(calls) == ["visit", "tls13", "classic", "pq", "pq"]
+    assert (row["tls13"], row["tls13_how"], row["tls_version"]) == (True, "timeout", "TLSv1.3")
+    assert (row["pq_kex"], row["pq_how"], row["score"], row["grade"]) == (False, "timeout", 45, "C")
+    assert row["error"] == (
+        "OpenSSL 的握手没成功（超时（10 秒）），但访问首页时用的就是 TLS 1.3，按支持算；后量子握手：超时（10 秒）"
+    )
+
+
+def test_closed_only_means_no_pq_after_an_openssl_handshake(monkeypatch):
+    # “直接关连接”只有在 OpenSSL 刚握手成功之后才算明确不支持。OpenSSL 一次都没握成时，它说明不了什么
+    install(monkeypatch, site(), CLOSED, CLOSED, make_info(days=90), classic=CLOSED)
+    row = scan.scan_one("example.com")
+    assert (row["tls13"], row["pq_kex"], row["pq_how"]) == (True, False, "closed")
+    assert row["error"].endswith("；后量子握手：服务器没握手就关闭了连接（close_notify）")
+
+
+def test_visit_tls13_can_still_find_pq(monkeypatch):
+    calls = install(monkeypatch, site(), TIMEOUT, OK, make_info(days=90), classic=TIMEOUT)
+    row = scan.scan_one("example.com")
+    assert steps(calls) == ["visit", "tls13", "classic", "pq"]
+    assert (row["tls13"], row["pq_kex"], row["pq_group"], row["score"]) == (True, True, "X25519MLKEM768", 95)
 
 
 def test_cert_failure_still_scores_handshake(monkeypatch):
-    install(monkeypatch, OK, OK, ssl.SSLError(1, "[SSL: WRONG_VERSION_NUMBER] wrong version number"))
+    visit = Visit(host="example.com", error="UNSUPPORTED_PROTOCOL")  # TCP 连上了，Python 这边 TLS 没握成
+    install(monkeypatch, visit, OK, OK)
     row = scan.scan_one("example.com")
-    assert (row["tls13"], row["pq_kex"], row["key_type"], row["score"], row["grade"]) == (True, True, "", 70, "B")
-    assert row["error"].startswith("证书：")
+    assert (row["tls13"], row["pq_kex"], row["key_type"], row["chain"]) == (True, True, "", "")
+    assert (row["score"], row["grade"], row["error"]) == (70, "B", "证书：UNSUPPORTED_PROTOCOL")
 
 
-@pytest.mark.parametrize(
-    "exc, reason",
-    [
-        (socket.gaierror(8, "nodename nor servname provided, or not known"), "域名解析失败"),
-        (TimeoutError("timed out"), "超时"),
-        (ConnectionRefusedError(61, "Connection refused"), "拒绝连接"),
-    ],
-)
-def test_unreachable_host_gets_no_score(monkeypatch, exc, reason):
-    calls = install(monkeypatch, OK, OK, exc)
+@pytest.mark.parametrize("reason", ["域名解析失败", "超时", "拒绝连接"])
+def test_unreachable_host_gets_no_score(monkeypatch, reason):
+    calls = install(monkeypatch, Visit(host="example.com", error=reason, unreachable=True), OK, OK)
     row = scan.scan_one("example.com")
-    assert calls == ["cert"]  # 连不上就不再握手
-    assert (row["tls13"], row["score"], row["grade"]) == ("", "", "")
+    assert steps(calls) == ["visit", "visit"]  # 连不上：再试一次，还不行就不再握手
+    assert (row["tls13"], row["score"], row["grade"], row["scanned_host"]) == ("", "", "", "")
     assert row["error"] == f"连不上：{reason}"
 
 
+def test_unreachable_once_is_retried(monkeypatch):
+    # 实测：www.berkeley.edu 有一次域名解析失败，下一次就好了
+    down = Visit(host="www.berkeley.edu", error="域名解析失败", unreachable=True)
+    calls = install(monkeypatch, [down, site("www.berkeley.edu")], OK, OK, make_info())
+    row = scan.scan_one("www.berkeley.edu")
+    assert steps(calls) == ["visit", "visit", "tls13", "pq"]
+    assert (row["scanned_host"], row["pq_kex"], row["score"], row["error"]) == ("www.berkeley.edu", True, 95, "")
+
+
+def test_redirect_to_another_host_is_recorded(monkeypatch):
+    # 首页想把人带去别的主机名：不跟，测的还是清单里写的这个，那个名字记在 redirect 列
+    install(monkeypatch, site("weibo.com", tls_version="TLSv1.2", redirect="passport.weibo.com"), NO_TLS13, OK, make_info(days=199, key_type="RSA", bits=2048, curve=None))
+    row = scan.scan_one("weibo.com")
+    assert (row["scanned_host"], row["redirect"], row["tls13"], row["score"]) == ("weibo.com", "passport.weibo.com", False, 13)
+
+
 def test_nothing_worked_gets_no_score(monkeypatch):
-    install(monkeypatch, TIMEOUT, OK, ssl.SSLError(1, "handshake failed"))
+    install(monkeypatch, Visit(host="example.com", error="握手失败"), TIMEOUT, OK, classic=TIMEOUT)
     row = scan.scan_one("example.com")
     assert row["score"] == ""
-    assert "证书：" in row["error"] and "TLS 1.3 握手：超时" in row["error"]
+    assert row["error"] == "证书：握手失败；TLS 1.3 握手：超时（10 秒）"
 
 
 def test_server_that_only_refuses_scores_zero(monkeypatch):
     # 取不到证书，但服务器明确拒绝了 TLS 1.3：连得上，照常打分（0 分），证书的问题记进 error
-    install(monkeypatch, NO_TLS13, OK, ssl.SSLError(1, "handshake failed"))
+    install(monkeypatch, Visit(host="example.com", error="握手失败"), NO_TLS13, OK)
     row = scan.scan_one("example.com")
     assert (row["tls13"], row["pq_kex"], row["score"], row["grade"]) == (False, False, 0, "D")
-    assert row["error"].startswith("证书：")
-
-
-def test_port_goes_into_host_column(monkeypatch):
-    install(monkeypatch, OK, OK, make_info())
-    assert scan.scan_one("localhost", 8443)["host"] == "localhost:8443"
+    assert row["error"] == "证书：握手失败"
 
 
 # ---------- scan_file：不联网 ----------
 
 def fake_row(host, **kw):
     row = dict.fromkeys(scan.COLUMNS, "")
-    row.update(host=host, tls13=True, pq_kex=False, key_type="EC", key_bits=256,
+    row.update(host=host, scanned_host=host, tls13=True, pq_kex=False, key_type="EC", key_bits=256,
                cert_lifetime_days=90, score=45, grade="C")
     row.update(kw)
     return row
@@ -179,7 +284,7 @@ def fake_row(host, **kw):
 def offline(monkeypatch):
     """不找 OpenSSL、不真的等待；返回记录下来的 sleep 秒数。"""
     sleeps = []
-    monkeypatch.setattr(probe, "find_openssl", lambda: "openssl")
+    monkeypatch.setattr(probe, "pq_groups", lambda: ("X25519MLKEM768",))
     monkeypatch.setattr(scan.time, "sleep", sleeps.append)
     return sleeps
 
@@ -198,7 +303,9 @@ def test_scan_file_writes_every_row_and_keeps_going(monkeypatch, tmp_path, offli
         seen.append((host, port))
         if host == "boom.com":
             raise RuntimeError("炸了")
-        return fake_row(host if port == 443 else f"{host}:{port}")
+        if host == "a.com":
+            return fake_row("a.com", scanned_host="www.a.com")
+        return fake_row(f"{host}:{port}")
 
     monkeypatch.setattr(scan, "scan_one", fake_scan_one)
     out = tmp_path / "results.csv"
@@ -210,14 +317,16 @@ def test_scan_file_writes_every_row_and_keeps_going(monkeypatch, tmp_path, offli
     assert [(r["host"], r["category"]) for r in rows] == [("a.com", ""), ("boom.com", "金融"), ("localhost:8443", "金融")]
     assert rows[1]["score"] == "" and "炸了" in rows[1]["error"]  # 出错的也有一行，原因写明
     assert offline == [1.0, 1.0]  # 3 个域名之间等 2 次；delay=0 也至少 1 秒
-    assert "扫完 3 个，1 个没测成" in capsys.readouterr().out
+    printed = capsys.readouterr().out
+    assert "→ www.a.com" in printed  # 实际测的主机和清单里写的不一样时，进度里会标出来
+    assert "扫完 3 个，1 个没测成" in printed
 
 
 def test_scan_file_checks_openssl_before_scanning(monkeypatch, tmp_path, offline):
     def no_openssl():
         raise RuntimeError("需要 OpenSSL 3.5 以上")
 
-    monkeypatch.setattr(probe, "find_openssl", no_openssl)
+    monkeypatch.setattr(probe, "pq_groups", no_openssl)
     monkeypatch.setattr(scan, "scan_one", lambda host, port=443: pytest.fail("不该开始扫描"))
     targets = tmp_path / "t.txt"
     targets.write_text("a.com\n", encoding="utf-8")
@@ -236,7 +345,7 @@ def test_command_line(monkeypatch, tmp_path, offline):
     assert [r["host"] for r in read_csv(out)] == ["a.com", "b.com"]
 
 
-# ---------- 真的连一下：关着的端口、三台本地测试服务器 ----------
+# ---------- 真的连一下：关着的端口、本地测试服务器 ----------
 
 def test_closed_port_is_recorded():
     with socket.socket() as s:
@@ -259,18 +368,44 @@ needs_servers = pytest.mark.skipif(
     not all(_port_open(p) for p in (8443, 8444, 8445)),
     reason="本地测试服务器没开：另开终端跑 bash tests/local_servers.sh",
 )
+needs_8446 = pytest.mark.skipif(
+    not _port_open(8446),
+    reason="8446 测试服务器没开：重新跑一次 bash tests/local_servers.sh（旧版脚本没有这台）",
+)
 
 # 测试证书是 P-256、30 天：证书两项共 30 分
-LOCAL = [(8443, True, True, 100, "A"), (8444, True, False, 50, "C"), (8445, False, False, 30, "D")]
+LOCAL = [
+    # 端口, TLS 1.3, 后量子, 总分, 等级, tls13_how, pq_how, Python 连上的协议版本
+    (8443, True, True, 100, "A", "ok", "ok", "TLSv1.3"),
+    (8444, True, False, 50, "C", "ok", "alert 40", "TLSv1.3"),
+    (8445, False, False, 30, "D", "alert 70", "", "TLSv1.2"),
+]
 
 
 @needs_servers
-@pytest.mark.parametrize("port, tls13, pq, total, grade", LOCAL)
-def test_scan_one_local_servers(port, tls13, pq, total, grade):
+@pytest.mark.parametrize("port, tls13, pq, total, grade, tls13_how, pq_how, version", LOCAL)
+def test_scan_one_local_servers(port, tls13, pq, total, grade, tls13_how, pq_how, version):
     row = scan.scan_one("localhost", port)
     assert (row["tls13"], row["pq_kex"], row["score"], row["grade"]) == (tls13, pq, total, grade)
-    assert (row["key_type"], row["key_bits"], row["cert_lifetime_days"]) == ("EC", 256, 30)
+    assert (row["tls13_how"], row["pq_how"], row["tls_version"]) == (tls13_how, pq_how, version)
+    assert (row["scanned_host"], row["cdn"]) == (f"localhost:{port}", "")
+    assert (row["key_type"], row["key_bits"], row["cert_lifetime_days"], row["chain"]) == ("EC", 256, 30, "EC 256")
     assert row["error"] == ""
+
+
+@needs_servers
+def test_groups_and_signature_local_servers():
+    row = scan.scan_one("localhost", 8443)
+    assert (row["pq_group"], row["default_group"], row["sig_alg"]) == ("X25519MLKEM768", "X25519MLKEM768", "ecdsa_secp256r1_sha256")
+    row = scan.scan_one("localhost", 8444)  # 没有后量子组：默认握手协商出的是传统的 X25519
+    assert (row["pq_group"], row["default_group"]) == ("", "X25519")
+
+
+@needs_8446
+def test_another_hybrid_group_counts_as_pq():
+    row = scan.scan_one("localhost", 8446)
+    assert (row["pq_kex"], row["pq_group"], row["score"], row["grade"]) == (True, "SecP256r1MLKEM768", 100, "A")
+    assert row["default_group"] == "X25519"  # 默认的 ClientHello 里没有这个混合组，所以默认握手走的是传统组
 
 
 @needs_servers

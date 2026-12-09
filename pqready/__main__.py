@@ -1,4 +1,4 @@
-"""命令行入口：python -m pqready scan ... / python -m pqready report ..."""
+"""命令行入口：python -m pqready scan ... / report ... / doctor"""
 
 import argparse
 import sys
@@ -17,6 +17,10 @@ def main(argv=None) -> int:
     p_report.add_argument("results", help="scan 输出的 CSV")
     p_report.add_argument("-o", "--outdir", default="reports", help="报告输出目录")
 
+    p_doctor = sub.add_parser("doctor", help="自检：OpenSSL 版本、认识哪些后量子组，并试测一个网站")
+    p_doctor.add_argument("host", nargs="?", default="www.cloudflare.com", help="试测的网站，默认 www.cloudflare.com")
+    p_doctor.add_argument("-o", "--output", default="doctor.txt", help="原始输出存到哪个文件")
+
     args = parser.parse_args(argv)
 
     if args.command == "scan":
@@ -27,6 +31,10 @@ def main(argv=None) -> int:
         from .report import make_report
 
         make_report(args.results, args.outdir)
+    elif args.command == "doctor":
+        from .doctor import run
+
+        run(args.host, args.output)
     return 0
 
 

@@ -22,7 +22,7 @@ from . import score  # noqa: E402
 GRADES = [("A", "≥ 85"), ("B", "65–84"), ("C", "40–64"), ("D", "< 40")]
 CHECKS = [  # (列名, 图上的名字, 表里的名字)
     ("tls13", "TLS 1.3", "TLS 1.3"),
-    ("pq_kex", "后量子密钥交换", "后量子密钥交换（X25519MLKEM768）"),
+    ("pq_kex", "后量子密钥交换", "后量子密钥交换（混合组）"),
     ("short_cert", "证书有效期 ≤ 100 天", "证书有效期 ≤ 100 天"),
     ("strong_key", "证书密钥达标", "证书密钥达标（EC ≥ 256 位或 RSA ≥ 3072 位）"),
 ]
@@ -52,7 +52,7 @@ def _key_points(key_type: str, bits: float) -> int:
 def load(results_csv: str) -> tuple[pd.DataFrame, pd.DataFrame]:
     """读结果，返回 (测出结果的行, 没测成的行)。"""
     df = pd.read_csv(results_csv, dtype=str, keep_default_na=False)
-    for col in ("category", "scanned_at"):  # 早期的结果文件没有这两列
+    for col in ("category", "scanned_at", "scanned_host"):  # 早期的结果文件没有这几列
         if col not in df:
             df[col] = ""
     done = df[df["score"] != ""].copy()
@@ -231,7 +231,7 @@ def make_report(results_csv: str, outdir: str) -> None:
 
         # 摘要
         md += ["## 摘要", ""]
-        md.append(f"- **后量子密钥交换**：{pq} / {n}（{_share(pq, n)}）能用 X25519MLKEM768 完成握手。")
+        md.append(f"- **后量子密钥交换**：{pq} / {n}（{_share(pq, n)}）能用后量子混合组完成握手。")
         md.append(f"- **TLS 1.3**：{tls13} / {n}（{_share(tls13, n)}）支持。")
         grades = "，".join(f"{g} {int(counts.get(g, 0))} 个" for g, _ in GRADES)
         md.append(f"- **等级**：{grades}；平均 {done['score'].mean():.0f} 分。")
@@ -296,7 +296,9 @@ def make_report(results_csv: str, outdir: str) -> None:
         for r in done.sort_values(["score", "host"], ascending=[False, True]).itertuples():
             key = f"{r.key_type} {r.key_bits}" if r.key_type else "?"
             days = f"{r.cert_lifetime_days} 天" if r.cert_lifetime_days else "?"
-            rows.append([r.host, r.category, r.score, r.grade, mark[r.tls13], mark[r.pq_kex], key, days])
+            # 清单里写的主机名被带到了别的主机名（比如根域名跳到 www）：两个都写出来
+            site = r.host if r.scanned_host in ("", r.host) else f"{r.host} → {r.scanned_host}"
+            rows.append([site, r.category, r.score, r.grade, mark[r.tls13], mark[r.pq_kex], key, days])
         header = ["网站", "分类", "分数", "等级", "TLS 1.3", "后量子密钥交换", "证书密钥", "证书有效期"]
         if not (done["category"] != "").any():  # 没写分类就不要这一列
             header.pop(1)
@@ -306,10 +308,10 @@ def make_report(results_csv: str, outdir: str) -> None:
     md += [
         "## 说明",
         "",
-        "- 每个网站测的是清单里写的那个主机名，不跟着跳转走。",
+        "- 清单里的主机名如果在 X 和 www.X 之间跳转（比如根域名跳到 www），测的是跳转后的那个；跳去别的主机名不跟。",
         "- 网站放在 CDN 后面时，测到的是 CDN 节点的配置，不一定是网站自己的服务器。",
         "- 结果只代表扫描那一刻、从扫描所在的网络看到的情况。很多网站会按访问者的位置分配不同的节点，换个地方测可能不一样。",
-        "- “后量子密钥交换”指能用 X25519MLKEM768 完成 TLS 1.3 握手，防的是“先存后解”。它不代表证书和握手签名也是后量子的，那要看“证书密钥”一栏。",
+        "- “后量子密钥交换”指能用后量子混合组（X25519MLKEM768、SecP256r1MLKEM768、SecP384r1MLKEM1024 之一）完成 TLS 1.3 握手，防的是“先存后解”。它不代表证书和握手签名也是后量子的，那要看“证书密钥”一栏。",
         "- 评分：后量子密钥交换 50 分，TLS 1.3 20 分，证书有效期最多 20 分，证书密钥最多 10 分。A ≥ 85，B 65–84，C 40–64，D < 40。",
         "",
     ]

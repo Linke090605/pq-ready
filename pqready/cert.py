@@ -1,7 +1,4 @@
-"""证书检测：取回网站证书，解析公钥算法、密钥长度和有效期。
-
-这部分不依赖 OpenSSL 3.5，用 Python 自带的 ssl 就能取回证书。
-"""
+"""证书检测：解析网站证书和整条证书链的公钥算法、密钥长度、有效期和签名算法。"""
 
 from __future__ import annotations
 
@@ -20,7 +17,8 @@ class CertInfo:
     curve: str | None  # EC 曲线名，如 "secp256r1"；RSA 为 None
     not_before: datetime
     not_after: datetime
-    issuer: str  # 签发者，用来识别 CDN（比如 Cloudflare、Google Trust Services）
+    issuer: str  # 签发者
+    sig_alg: str = ""  # 签发者给这张证书签名用的算法，如 ecdsa-with-SHA384
 
     @property
     def lifetime_days(self) -> int:
@@ -37,16 +35,24 @@ def fetch_cert_pem(host: str, port: int = 443, timeout: float = 10.0) -> str:
     return ssl.get_server_certificate((host, port), timeout=timeout)
 
 
-def parse_cert(pem: str) -> CertInfo:
-    """把 PEM 证书解析成 CertInfo。"""
-    cert = x509.load_pem_x509_certificate(pem.encode())
-    key = cert.public_key()
+def _oid_name(oid) -> str:
+    name = getattr(oid, "_name", "")
+    return name if name and not name.startswith("Unknown") else oid.dotted_string
+
+
+def _info(cert: x509.Certificate) -> CertInfo:
+    try:
+        key = cert.public_key()
+    except Exception:  # 这个库不认识的公钥算法（比如以后的后量子证书）：只记算法名
+        key = None
     if isinstance(key, rsa.RSAPublicKey):
         key_type, bits, curve = "RSA", key.key_size, None
     elif isinstance(key, ec.EllipticCurvePublicKey):
         key_type, bits, curve = "EC", key.curve.key_size, key.curve.name
     elif isinstance(key, ed25519.Ed25519PublicKey):
         key_type, bits, curve = "Ed25519", 256, None
+    elif key is None:
+        key_type, bits, curve = _oid_name(cert.public_key_algorithm_oid), 0, None
     else:  # 少见的类型只记类名
         key_type, bits, curve = type(key).__name__, getattr(key, "key_size", 0), None
 
@@ -57,4 +63,27 @@ def parse_cert(pem: str) -> CertInfo:
         not_before=cert.not_valid_before_utc,
         not_after=cert.not_valid_after_utc,
         issuer=cert.issuer.rfc4514_string(),
+        sig_alg=_oid_name(cert.signature_algorithm_oid),
     )
+
+
+def parse_cert(pem: str) -> CertInfo:
+    """把 PEM 证书解析成 CertInfo。"""
+    return _info(x509.load_pem_x509_certificate(pem.encode()))
+
+
+def parse_der(der: bytes) -> CertInfo:
+    """把 DER 证书（握手时服务器发来的原始格式）解析成 CertInfo。"""
+    return _info(x509.load_der_x509_certificate(der))
+
+
+def chain_keys(ders: list[bytes]) -> str:
+    """整条证书链每一张的公钥，从网站自己的那张往上，如 "EC 256 / EC 384 / RSA 4096"。"""
+    parts = []
+    for der in ders:
+        try:
+            info = parse_der(der)
+            parts.append(f"{info.key_type} {info.key_bits}")
+        except Exception:
+            parts.append("?")
+    return " / ".join(parts)

@@ -15,8 +15,8 @@ def row(host, score="", grade="", **kw):
 
 
 SAMPLE = [
-    row("a.example", 95, "A", category="科技", tls13=True, pq_kex=True, key_type="EC", key_bits=256,
-        cert_lifetime_days=90, scanned_at="2026-12-09T03:38:00Z"),
+    row("a.example", 95, "A", category="科技", scanned_host="www.a.example", tls13=True, pq_kex=True,
+        key_type="EC", key_bits=256, cert_lifetime_days=90, scanned_at="2026-12-09T03:38:00Z"),
     row("b.example", 83, "B", category="科技", tls13=True, pq_kex=True, key_type="RSA", key_bits=2048,
         cert_lifetime_days=199, scanned_at="2026-12-09T03:38:03Z"),
     row("c.example", 45, "C", category="金融", tls13=True, pq_kex=False, key_type="EC", key_bits=256,
@@ -62,7 +62,9 @@ def test_report_numbers_and_charts(tmp_path):
     assert "**最低分 13**：d.example" in md
     assert "c.example：后量子握手：超时（10 秒）" in md  # 需要复查的
     assert "gone.example：连不上：域名解析失败" in md  # 没测成的
-    assert "| a.example | 科技 | 95 | A | ✓ | ✓ | EC 256 | 90 天 |" in md
+    # 清单里写的 a.example 被带到了 www.a.example：表里两个名字都有
+    assert "| a.example → www.a.example | 科技 | 95 | A | ✓ | ✓ | EC 256 | 90 天 |" in md
+    assert "| b.example | 科技 | 83 | B | ✓ | ✓ | RSA 2048 | 199 天 |" in md
 
     for name in ("grades.png", "support.png", "categories.png"):
         assert is_png(out / name), name
@@ -75,7 +77,7 @@ def test_no_categories_no_category_section(tmp_path):
     report.make_report(write_results(tmp_path / "results.csv", rows), str(out))
     md = (out / "report.md").read_text(encoding="utf-8")
     assert "## 分类对比" not in md and not (out / "categories.png").exists()
-    assert "| a.example | 95 | A | ✓ | ✓ | EC 256 | 90 天 |" in md  # 表里也没有分类这一列
+    assert "| b.example | 83 | B | ✓ | ✓ | RSA 2048 | 199 天 |" in md  # 表里也没有分类这一列
 
 
 def test_charts_from_last_run_are_removed(tmp_path):

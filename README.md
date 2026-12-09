@@ -8,7 +8,7 @@
 
 | 检测项     | 怎么测                                           | 分值  |
 | ------- | --------------------------------------------- | --- |
-| 后量子密钥交换 | 只提供 X25519MLKEM768 这一个密钥交换组，看 TLS 1.3 握手能不能成功 | 50  |
+| 后量子密钥交换 | 只提供后量子混合组（X25519MLKEM768 等 3 个），看 TLS 1.3 握手能不能成功 | 50  |
 | TLS 1.3 | 强制用 TLS 1.3 握手一次                              | 20  |
 | 证书有效期   | ≤ 47 天 20 分，≤ 100 天 15 分，≤ 200 天 8 分          | 20  |
 | 证书密钥    | EC ≥ 256 位或 RSA ≥ 3072 位 10 分，RSA-2048 5 分    | 10  |
@@ -37,9 +37,12 @@ brew install openssl@3
 python3 -m venv --copies .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
-python -m pqready scan targets/sample.txt -o results.csv   # 8 个网站，十几秒
-python -m pqready report results.csv -o reports/           # 生成 reports/report.md 和三张图
+python -m pqready doctor
+python -m pqready scan targets/sample.txt -o results.csv
+python -m pqready report results.csv -o reports/
 ```
+
+后三条依次是：自检（OpenSSL 对不对，试测一个网站）、扫 8 个示例网站（十几秒）、生成 `reports/report.md` 和图。
 
 也可以用 `bash setup_mac.sh` 一次做完安装、建环境和自检。
 
@@ -50,7 +53,10 @@ python -m pqready report results.csv -o reports/           # 生成 reports/repo
 ```bash
 python -m pqready scan 清单文件 -o results.csv
 python -m pqready report results.csv -o reports/
+python -m pqready doctor [网站]
 ```
+
+`doctor` 做环境自检，并把一个网站的握手原始输出存成 `doctor.txt`。
 
 清单文件一行一个主机名：
 
@@ -63,51 +69,55 @@ github.com
 localhost:8443        # 可以带端口
 ```
 
-要写访问者实际用的主机名（通常带 www）。根域名往往由另一台服务器应答，测它会低估这个网站。`targets/sites50.txt` 是示例结果用的 50 个网站。
+清单里写根域名或带 www 的主站都行。根域名往往由另一台服务器应答，所以工具会先访问一次首页，如果它在 X 和 www.X 之间跳转就跟过去，后面测的都是落脚的那个主机（结果里的 `scanned_host` 一栏）。跳去别的主机名（登录页、海外站）不跟，只把那个名字记在 `redirect` 一栏；主站是别的子域名时（比如 home.treasury.gov），清单里要直接写它。`targets/sites50.txt` 是示例结果用的 50 个网站。
 
-`results.csv` 每个网站一行：四项检测结果、证书信息、分数和等级。`error` 一栏非空，说明有步骤没测成（比如握手超时），那一项按不支持算，值得单独复查。连不上的网站不打分，原因也写在这一栏。
+`results.csv` 每个网站一行：实际测的主机、认出来的 CDN 或托管平台和依据（DNS 别名、Server 和 Via 响应头）、四项检测结果、协商出的密钥交换组、握手签名算法、证书和证书链、分数和等级。`error` 一栏非空，说明有步骤没测成（比如握手超时），那一项按不支持算，值得单独复查。连不上的网站不打分，原因也写在这一栏。
 
 ## 它是怎么测的
 
-每个网站最多连 3 次，都是和浏览器一样的普通 TLS 握手，网站之间至少间隔 1 秒：
+每个网站做三件事，都是浏览器平常会做的，网站之间至少间隔 1 秒：
 
-1. 用 Python 的 `ssl` 取回证书，读出公钥类型、长度和有效期。
-2. 用 `openssl s_client -tls1_3` 握手，成功就是支持 TLS 1.3。
-3. 再加上 `-groups X25519MLKEM768` 握手一次。客户端只提供这一个组，握手成功就说明服务器支持它。
+1. 访问一次首页，只读响应头。在 X 和 www.X 之间跟着跳转，找到访问者最后落在的主机；同时拿到证书链和协议版本，并按 DNS 名字和响应头认 CDN。连不上时等几秒再试一次。
+2. 用 `openssl s_client -tls1_3` 握手，ClientHello 和新版浏览器一样带后量子和传统两种 key share。成功就是支持 TLS 1.3，并记下协商出的密钥交换组和握手签名算法。
+3. 再只提供后量子混合组握手一次（X25519MLKEM768、SecP256r1MLKEM768、SecP384r1MLKEM1024）。握手成功就说明服务器至少支持其中一个。
 
-握手失败分两种：服务器明确回绝（回了 TLS alert，或者第 3 步直接关连接）算“不支持”；超时、连接被重置算“没测成”，原因记进 `error`。
+握手失败分两种：服务器明确回绝（回了 TLS alert，或者第 3 步直接关连接）算“不支持”；超时、连接被重置算“没测成”，原因记进 `error`。没测成时会换一种方式再试一次：第 2 步改成只带传统组的 ClientHello，第 3 步原样重试。第 1 步访问首页时协商出的协议版本也算数：那次用的是 TLS 1.3，就算第 2 步没握成，也按支持 TLS 1.3 算，并在 `error` 里注明。
 
 ## 结果的局限
 
-- 测的是清单里写的那个主机名，不跟着跳转走。
-- 网站放在 CDN 后面时，测到的是 CDN 节点，不一定是网站自己的服务器。
+- 只在 X 和 www.X 之间跟跳转（比如 stanford.edu 到 www.stanford.edu）。跳去别的子域名或别的域名都不跟。
+- 网站放在 CDN 后面时，测到的是 CDN 节点，不一定是网站自己的服务器。CDN 先按 DNS 最终指向的名字认，看不出来再看响应头；认不出来不等于没有。
 - 结果取决于什么时候测、从哪里测：很多网站按访问者的位置分配节点。
-- 只认 X25519MLKEM768 这一个混合组。
+- 只认上面三个混合组。
 - 支持后量子密钥交换不等于“后量子安全”：证书和握手签名现在都还是经典算法。
 
 ## 测试
 
 ```bash
-bash tests/local_servers.sh   # 终端 1：起三台本地测试服务器（支持后量子 / 只有 TLS 1.3 / 只有 TLS 1.2）
-python -m pytest -q           # 终端 2：跑全部测试；不开测试服务器时有几条会跳过
+bash tests/local_servers.sh
+python -m pytest -q
 ```
+
+第一条在一个终端里起四台本地测试服务器（支持后量子 / 只有 TLS 1.3 / 只有 TLS 1.2 / 另一个后量子混合组），第二条在另一个终端跑全部测试。不开测试服务器时有几条会跳过。
 
 ## 负责任使用
 
-只做和浏览器访问一样的普通 TLS 握手：不做漏洞扫描或端口扫描，不扫内网，每个网站之间至少间隔 1 秒。
+只做和浏览器访问一样的事：每个网站请求首页（只读响应头，跳转最多跟 5 次），做几次普通的 TLS 握手。不做漏洞扫描或端口扫描，不扫内网，每个网站之间至少间隔 1 秒。
 
 ## 项目结构
 
 ```text
 pqready/
   __main__.py   命令行入口
+  web.py        访问首页：找到主站，拿证书链和响应头，认 CDN
   probe.py      调用 openssl s_client 做握手检测
-  cert.py       取回并解析证书
+  cert.py       解析证书和证书链
   score.py      评分规则
   scan.py       批量扫描：限速、失败记录原因、写 CSV
   report.py     Markdown 报告和图
+  doctor.py     环境自检
 tests/          测试和本地测试服务器脚本
-targets/        域名清单：sample.txt（8 个）、sites50.txt（50 个）
+targets/        域名清单：sample.txt（8 个）、sites50.txt（50 个）、survey.txt（269 个，每一类都写了来源和选法）
 docs/sample/    示例报告
 ```
 
