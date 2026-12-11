@@ -12,10 +12,13 @@ def main(argv=None) -> int:
     p_scan.add_argument("targets", help="域名列表文件，一行一个")
     p_scan.add_argument("-o", "--output", default="results.csv", help="结果 CSV 路径")
     p_scan.add_argument("--delay", type=float, default=1.0, help="两个域名之间间隔的秒数，最少 1 秒")
+    p_scan.add_argument("--history", metavar="目录", help="扫完后在这个目录里留一份按日期命名的副本（2026-12-11.csv），画趋势用")
 
     p_report = sub.add_parser("report", help="根据 CSV 生成报告")
     p_report.add_argument("results", help="scan 输出的 CSV")
     p_report.add_argument("-o", "--outdir", default="reports", help="报告输出目录")
+    p_report.add_argument("--lang", choices=["zh", "en"], default="zh", help="报告的语言：zh 中文（默认），en 英文")
+    p_report.add_argument("--history", metavar="目录", help="历史结果所在的目录：报告里加上趋势")
 
     p_doctor = sub.add_parser("doctor", help="自检：OpenSSL 版本、认识哪些后量子组，并试测一个网站")
     p_doctor.add_argument("host", nargs="?", default="www.cloudflare.com", help="试测的网站，默认 www.cloudflare.com")
@@ -26,11 +29,11 @@ def main(argv=None) -> int:
     if args.command == "scan":
         from .scan import scan_file
 
-        scan_file(args.targets, args.output, delay=max(args.delay, 1.0))
+        scan_file(args.targets, args.output, delay=max(args.delay, 1.0), history=args.history)
     elif args.command == "report":
         from .report import make_report
 
-        make_report(args.results, args.outdir)
+        make_report(args.results, args.outdir, lang=args.lang, history=args.history)
     elif args.command == "doctor":
         from .doctor import run
 

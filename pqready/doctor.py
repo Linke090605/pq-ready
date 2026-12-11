@@ -37,6 +37,9 @@ def run(target: str = "www.cloudflare.com", output: str = "doctor.txt") -> None:
     else:
         say(f"最后落在：{v.host}")
         say(f"协议：{v.tls_version or '?'}，证书链：{len(v.chain)} 张，CDN：{web.detect_cdn(v.headers, v.cname) or '没认出来'}")
+        say(f"HTTP 状态码：{v.status or '没等到 HTTP 回应'}")
+        if v.small_hello:
+            say("默认的 ClientHello（带后量子密钥）得不到回应，换成只带传统组的才握上手")
         say(f"DNS 最终指向：{v.cname or '?'}")
         if v.redirect:
             say(f"首页还会把人带去：{v.redirect}（不是同一个主机，没跟过去）")

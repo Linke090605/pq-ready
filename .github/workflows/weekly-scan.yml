@@ -1,0 +1,59 @@
+# 每周自动扫一次 targets/survey.txt，把结果存进 history/，把最新的报告存进 docs/latest/，然后提交回仓库。
+# 也可以在 GitHub 网页的 Actions 页面手动点 "Run workflow" 立刻跑一次。
+#
+# 扫描是从 GitHub 的服务器（美国）发起的，和在自己电脑上扫的结果可能略有不同。
+# history/ 只让这个任务来写，这样趋势图里每个点的条件都一样。
+
+name: Weekly scan
+
+on:
+  schedule:
+    - cron: "17 14 * * 1"  # 每周一 14:17 UTC（美国东部时间早上 9 点多）
+  workflow_dispatch:
+
+permissions:
+  contents: write  # 要把结果提交回仓库
+
+concurrency:
+  group: weekly-scan
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    container: python:3.14-slim-trixie  # Debian 13 自带 OpenSSL 3.5，认识后量子混合组
+    timeout-minutes: 60
+    steps:
+      - name: Install git, OpenSSL and a Chinese font
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git openssl ca-certificates fonts-noto-cjk
+
+      - uses: actions/checkout@v4
+
+      - name: Install Python packages
+        run: pip install --no-cache-dir -r requirements.txt
+
+      - name: Self-check
+        run: python -m pqready doctor
+
+      - name: Scan
+        run: python -m pqready scan targets/survey.txt -o results.csv --history history/
+
+      - name: Report
+        run: |
+          python -m pqready report results.csv -o docs/latest --history history/
+          python -m pqready report results.csv -o docs/latest --history history/ --lang en
+
+      - name: Commit results
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add history docs/latest
+          if git diff --cached --quiet; then
+            echo "nothing to commit"
+          else
+            git commit -m "Weekly scan $(date -u +%F)"
+            git push
+          fi

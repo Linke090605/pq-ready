@@ -46,17 +46,20 @@ python -m pqready report results.csv -o reports/
 
 也可以用 `bash setup_mac.sh` 一次做完安装、建环境和自检。
 
-其他系统：把环境变量 `PQREADY_OPENSSL` 指向一个 3.5 以上的 `openssl`。目前只在 macOS 上完整测过。
+Linux：系统自带的 `openssl` 是 3.5 以上就能直接用（Debian 13 是这样）；也可以用环境变量 `PQREADY_OPENSSL` 指定一个。每周的自动扫描就是在 Linux 上跑的。
 
 ## 用法
 
 ```bash
 python -m pqready scan 清单文件 -o results.csv
 python -m pqready report results.csv -o reports/
+python -m pqready report results.csv -o reports/ --lang en
 python -m pqready doctor [网站]
 ```
 
-`doctor` 做环境自检，并把一个网站的握手原始输出存成 `doctor.txt`。
+- `report` 加 `--lang en` 出英文版：`report.en.md`，图的文件名也多一个 `.en`。
+- `scan` 加 `--history 目录`，扫完会在里面留一份按日期命名的结果；`report` 加同一个 `--history 目录`，报告里就多一节趋势。
+- `doctor` 做环境自检，并把一个网站的握手原始输出存成 `doctor.txt`。
 
 清单文件一行一个主机名：
 
@@ -69,9 +72,9 @@ github.com
 localhost:8443        # 可以带端口
 ```
 
-清单里写根域名或带 www 的主站都行。根域名往往由另一台服务器应答，所以工具会先访问一次首页，如果它在 X 和 www.X 之间跳转就跟过去，后面测的都是落脚的那个主机（结果里的 `scanned_host` 一栏）。跳去别的主机名（登录页、海外站）不跟，只把那个名字记在 `redirect` 一栏；主站是别的子域名时（比如 home.treasury.gov），清单里要直接写它。`targets/sites50.txt` 是示例结果用的 50 个网站。
+清单里写根域名或带 www 的主站都行。根域名往往由另一台服务器应答，所以工具会先访问一次首页，如果它在 X 和 www.X 之间跳转就跟过去，后面测的都是落脚的那个主机（结果里的 `scanned_host` 一栏）。X 自己解析不了、或者既不给页面也不跳转时，也会看一眼 www.X。跳去别的主机名（登录页、海外站）不跟，只把那个名字记在 `redirect` 一栏；主站是别的子域名时（比如 home.treasury.gov），清单里要直接写它。`targets/sites50.txt` 是示例结果用的 50 个网站。
 
-`results.csv` 每个网站一行：实际测的主机、认出来的 CDN 或托管平台和依据（DNS 别名、Server 和 Via 响应头）、四项检测结果、协商出的密钥交换组、握手签名算法、证书和证书链、分数和等级。`error` 一栏非空，说明有步骤没测成（比如握手超时），那一项按不支持算，值得单独复查。连不上的网站不打分，原因也写在这一栏。
+`results.csv` 每个网站一行：实际测的主机、认出来的 CDN 或托管平台和依据（DNS 别名、Server 和 Via 响应头）、四项检测结果、协商出的密钥交换组、握手签名算法、对带后量子密钥的 ClientHello 有没有回应、证书和证书链、分数和等级。`error` 一栏非空，说明有步骤没测成（比如握手超时），那一项按不支持算，值得单独复查。连不上的网站不打分，原因也写在这一栏。
 
 ## 它是怎么测的
 
@@ -81,7 +84,13 @@ localhost:8443        # 可以带端口
 2. 用 `openssl s_client -tls1_3` 握手，ClientHello 和新版浏览器一样带后量子和传统两种 key share。成功就是支持 TLS 1.3，并记下协商出的密钥交换组和握手签名算法。
 3. 再只提供后量子混合组握手一次（X25519MLKEM768、SecP256r1MLKEM768、SecP384r1MLKEM1024）。握手成功就说明服务器至少支持其中一个。
 
-握手失败分两种：服务器明确回绝（回了 TLS alert，或者第 3 步直接关连接）算“不支持”；超时、连接被重置算“没测成”，原因记进 `error`。没测成时会换一种方式再试一次：第 2 步改成只带传统组的 ClientHello，第 3 步原样重试。第 1 步访问首页时协商出的协议版本也算数：那次用的是 TLS 1.3，就算第 2 步没握成，也按支持 TLS 1.3 算，并在 `error` 里注明。
+握手没成功时，先分清是“不支持”还是“没测成”：
+
+- 能确定不支持的，算“不支持”：服务器回了 TLS alert；访问首页时 TLS 1.3 也在候选里，服务器却选了旧版本；默认握手通，只换成后量子组就不通（对方关连接，或者重置、不回应，并且再做一次默认握手对照仍然通）。
+- 说不清是不支持还是网络问题的，算“没测成”：那一项按不支持算，原因记进 `error`。
+- 第 1 步访问首页时协商出的就是 TLS 1.3，就算第 2 步没握成，也按支持 TLS 1.3 算，并在 `error` 里注明。
+
+有的服务器对带后量子密钥的 ClientHello 干脆不回应，只带传统组的才有回应（新版浏览器默认就会带后量子密钥）。这种网站记在 `pq_hello` 一栏；访问首页那一步遇到这种情况，也会换成只带传统组的 ClientHello 再试。
 
 ## 结果的局限
 
@@ -99,6 +108,16 @@ python -m pytest -q
 ```
 
 第一条在一个终端里起四台本地测试服务器（支持后量子 / 只有 TLS 1.3 / 只有 TLS 1.2 / 另一个后量子混合组），第二条在另一个终端跑全部测试。不开测试服务器时有几条会跳过。
+
+## 每周自动扫描
+
+`.github/workflows/weekly-scan.yml` 让 GitHub 每周一自动扫一次 `targets/survey.txt`：
+
+- 结果存进 `history/`，一次扫描一个按日期命名的文件；
+- 最新的中英文报告和图存进 `docs/latest/`，报告里有趋势图；
+- 然后提交回仓库。也可以在 GitHub 的 Actions 页面手动跑一次。
+
+这个任务从 GitHub 的服务器（美国）发起扫描，和在自己电脑上扫的结果可能略有不同。`history/` 只让它来写，趋势图里每个点的条件才一样。
 
 ## 负责任使用
 
@@ -118,7 +137,10 @@ pqready/
   doctor.py     环境自检
 tests/          测试和本地测试服务器脚本
 targets/        域名清单：sample.txt（8 个）、sites50.txt（50 个）、survey.txt（269 个，每一类都写了来源和选法）
+history/        每周自动扫描的结果，一次一个文件
+docs/latest/    最新一次自动扫描的报告
 docs/sample/    示例报告
+.github/workflows/weekly-scan.yml   每周自动扫描
 ```
 
 ## 关于

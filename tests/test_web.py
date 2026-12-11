@@ -162,9 +162,10 @@ def fake_fetch(monkeypatch, answers):
     """answers 是 {(协议, 主机, 端口): 返回值或要抛的异常}。返回调用记录。"""
     calls = []
 
-    def fetch(scheme, host, port, path, timeout):
-        calls.append((scheme, host, port))
-        answer = answers[(scheme, host, port)]
+    def fetch(scheme, host, port, path, timeout, small_hello=False):
+        key = (scheme, host, port, "small") if small_hello else (scheme, host, port)
+        calls.append(key)
+        answer = answers[key]
         if isinstance(answer, Exception):
             raise answer
         return answer
@@ -217,12 +218,183 @@ def test_www_can_go_back_to_the_root(monkeypatch):
 
 
 def test_dead_host_is_unreachable(monkeypatch):
-    fake_fetch(monkeypatch, {
+    calls = fake_fetch(monkeypatch, {
         ("https", "example.com", 443): socket.gaierror(8, "nodename nor servname provided, or not known"),
-        ("http", "example.com", 80): socket.gaierror(8, "nodename nor servname provided, or not known"),
+        ("https", "www.example.com", 443): socket.gaierror(8, "nodename nor servname provided, or not known"),
     })
     v = web.visit("example.com")
+    assert calls == [("https", "example.com", 443), ("https", "www.example.com", 443)]  # X 解析不了，www.X 也试过了
     assert (v.host, v.unreachable, v.error) == ("example.com", True, "域名解析失败")
+
+
+# ---------- X 自己不给页面时，看一眼 www.X ----------
+
+NXDOMAIN = socket.gaierror(8, "nodename nor servname provided, or not known")
+PAGE = (200, {"server": "nginx"}, "TLSv1.3", [b"www"])
+
+
+def test_bare_domain_without_an_address_record(monkeypatch):
+    # 实测：bop.gov 这个名字本身没有地址记录，网站在 www.bop.gov
+    calls = fake_fetch(monkeypatch, {("https", "bop.gov", 443): NXDOMAIN, ("https", "www.bop.gov", 443): PAGE})
+    v = web.visit("bop.gov")
+    assert calls == [("https", "bop.gov", 443), ("https", "www.bop.gov", 443)]
+    assert (v.host, v.chain, v.unreachable, v.status) == ("www.bop.gov", [b"www"], False, 200)
+
+
+@pytest.mark.parametrize("status", [0, 403, 404, 503])
+def test_bare_domain_that_serves_no_page_but_www_does(monkeypatch, status):
+    # X 握手成功，但既没给页面也没跳转；www.X 正常给出页面：主站是 www.X
+    calls = fake_fetch(monkeypatch, {("https", "pnc.com", 443): (status, {}, "TLSv1.3", [b"apex"]), ("https", "www.pnc.com", 443): PAGE})
+    v = web.visit("pnc.com")
+    assert calls == [("https", "pnc.com", 443), ("https", "www.pnc.com", 443)]
+    assert (v.host, v.chain, v.status) == ("www.pnc.com", [b"www"], 200)
+
+
+@pytest.mark.parametrize(
+    "www_answer",
+    [
+        (403, {"server": "cloudflare"}, "TLSv1.3", [b"www"]),  # www.X 也不给页面（两边都把我们当机器人挡了）
+        (301, {"location": "https://chatgpt.com/"}, "TLSv1.3", [b"www"]),  # www.X 只是把人送回 X
+        NXDOMAIN,  # 根本没有 www.X
+        ConnectionRefusedError(61, "Connection refused"),
+    ],
+    ids=["blocked-too", "sends-back", "no-www", "refused"],
+)
+def test_bare_domain_stays_when_www_is_no_better(monkeypatch, www_answer):
+    calls = fake_fetch(monkeypatch, {
+        ("https", "chatgpt.com", 443): (403, {"server": "cloudflare"}, "TLSv1.3", [b"apex"]),
+        ("https", "www.chatgpt.com", 443): www_answer,
+    })
+    v = web.visit("chatgpt.com")
+    assert calls == [("https", "chatgpt.com", 443), ("https", "www.chatgpt.com", 443)]
+    assert (v.host, v.chain, v.status, v.headers) == ("chatgpt.com", [b"apex"], 403, {"server": "cloudflare"})
+
+
+def test_www_found_this_way_can_still_point_elsewhere(monkeypatch):
+    fake_fetch(monkeypatch, {
+        ("https", "example.com", 443): (0, {}, "TLSv1.3", [b"apex"]),
+        ("https", "www.example.com", 443): (302, {"location": "https://login.example.com/"}, "TLSv1.3", [b"www"]),
+    })
+    v = web.visit("example.com")
+    assert (v.host, v.redirect) == ("www.example.com", "login.example.com")
+
+
+@pytest.mark.parametrize("host", ["tools.usps.com", "www.pnc.com", "home.treasury.gov"])
+def test_only_a_bare_domain_gets_the_www_check(monkeypatch, host):
+    # 清单里写的已经是某个具体的主机名：它不给页面，也不去猜 www.<它>
+    calls = fake_fetch(monkeypatch, {("https", host, 443): (403, {}, "TLSv1.3", [b"der"])})
+    assert web.visit(host).host == host and calls == [("https", host, 443)]
+
+
+@pytest.mark.parametrize(
+    "host, bare",
+    [
+        ("stanford.edu", True), ("yahoo.co.jp", True), ("sina.com.cn", True), ("bop.gov", True),
+        ("www.stanford.edu", False), ("www.yahoo.co.jp", False),
+        ("tools.usps.com", False), ("home.treasury.gov", False), ("www.sina.com.cn", False),
+        ("localhost", False), ("127.0.0.1", False), ("10.0.0.1", False),
+    ],
+)
+def test_is_bare(host, bare):
+    assert web._is_bare(host) is bare
+
+
+# ---------- 对方不理带后量子密钥的大 ClientHello ----------
+
+STALL = web.NoAnswer(1, "TLS 握手没完成：超时")
+
+
+def test_small_hello_is_tried_when_the_handshake_gets_no_answer(monkeypatch):
+    # 实测：www.kuaishou.com 默认握手超时，只带传统组的小 ClientHello 立刻握成
+    calls = fake_fetch(monkeypatch, {
+        ("https", "www.kuaishou.com", 443): STALL,
+        ("https", "www.kuaishou.com", 443, "small"): (200, {"server": "nginx"}, "TLSv1.2", [b"der"]),
+    })
+    v = web.visit("www.kuaishou.com")
+    assert calls == [("https", "www.kuaishou.com", 443), ("https", "www.kuaishou.com", 443, "small")]
+    assert (v.host, v.tls_version, v.chain, v.small_hello, v.error) == ("www.kuaishou.com", "TLSv1.2", [b"der"], True, "")
+
+
+def test_small_hello_does_not_stick_to_the_next_host(monkeypatch):
+    calls = fake_fetch(monkeypatch, {
+        ("https", "example.com", 443): STALL,
+        ("https", "example.com", 443, "small"): (301, {"location": "https://www.example.com/"}, "TLSv1.2", [b"apex"]),
+        ("https", "www.example.com", 443): PAGE,
+    })
+    v = web.visit("example.com")
+    assert calls[-1] == ("https", "www.example.com", 443)  # 换了主机，重新从默认的 ClientHello 试起
+    assert (v.host, v.small_hello) == ("www.example.com", False)
+
+
+def test_no_answer_to_either_hello(monkeypatch):
+    calls = fake_fetch(monkeypatch, {
+        ("https", "www.example.com", 443): STALL,
+        ("https", "www.example.com", 443, "small"): STALL,
+        ("http", "www.example.com", 80): ConnectionRefusedError(61, "Connection refused"),
+    })
+    v = web.visit("www.example.com")
+    assert calls == [("https", "www.example.com", 443), ("https", "www.example.com", 443, "small"), ("http", "www.example.com", 80)]
+    assert (v.unreachable, v.chain, v.error) == (False, [], "TLS 握手没完成：超时")
+
+
+def test_an_alert_is_not_retried_with_a_small_hello(monkeypatch):
+    calls = fake_fetch(monkeypatch, {
+        ("https", "www.example.com", 443): ssl.SSLError(1, "[SSL: TLSV1_ALERT_PROTOCOL_VERSION] tlsv1 alert protocol version"),
+        ("http", "www.example.com", 80): ConnectionRefusedError(61, "Connection refused"),
+    })
+    web.visit("www.example.com")
+    assert ("https", "www.example.com", 443, "small") not in calls
+
+
+def test_real_server_that_ignores_big_hellos(tls):
+    """真的起一台这样的服务器：ClientHello 超过 700 字节就不回应（也不断开），小的正常握手。"""
+    sizes, held = [], []
+    stop = threading.Event()
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen()
+    srv.settimeout(0.2)
+
+    def run():
+        while not stop.is_set():
+            try:
+                conn, _ = srv.accept()
+            except OSError:
+                continue
+            try:
+                conn.settimeout(2)
+                head = conn.recv(5, socket.MSG_PEEK)  # 只偷看 TLS 记录头，不取走：后面还要交给 TLS 处理
+                size = int.from_bytes(head[3:5], "big")
+                sizes.append(size)
+                if size > 700:
+                    held.append(conn)
+                    continue
+                with tls.wrap_socket(conn, server_side=True) as s:
+                    s.recv(4096)
+                    s.sendall(b"HTTP/1.1 200 OK\r\nServer: old-box\r\nContent-Length: 0\r\n\r\n")
+            except OSError:
+                conn.close()
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    try:
+        v = web.visit("127.0.0.1", srv.getsockname()[1], timeout=1.5)
+    finally:
+        stop.set()
+        thread.join()
+        for conn in held:
+            conn.close()
+        srv.close()
+    if sizes[0] <= 700:
+        pytest.skip(f"这个 Python 默认的 ClientHello 只有 {sizes[0]} 字节，不带后量子密钥，测不了这个现象")
+    assert sizes[0] > 700 >= sizes[1]  # 第一次是带后量子密钥的大 ClientHello，第二次换成了小的
+    assert (v.small_hello, v.status, v.headers.get("server")) == (True, 200, "old-box")
+    assert v.chain and v.tls_version in ("TLSv1.2", "TLSv1.3")
+
+
+def test_context_connects_to_old_servers_and_can_send_a_small_hello():
+    assert web._context().options & ssl.OP_LEGACY_SERVER_CONNECT  # 不支持安全重协商的老服务器也连（实测 www.ccb.com）
+    web._context(small_hello=True)  # 能设成只带 P-256
 
 
 def test_tls_failure_is_not_unreachable(monkeypatch):
@@ -276,6 +448,14 @@ def test_same_site(original, other, same):
         ({"server": "Tengine"}, "www.163.com.w.kunluncan.com", "Alibaba Cloud"),
         ({"server": "jfe"}, "corporate.jd.com.wscdns.com", "Wangsu"),
         ({"server": "awselb/2.0"}, "www-prod-123.us-west-2.elb.amazonaws.com", "AWS"),
+        ({"server": "awselb/2.0"}, "", "AWS"),
+        ({}, "star-mini.c10r.facebook.com", "Meta"),
+        ({}, "mmx-ds.cdn.whatsapp.net", "Meta"),
+        ({"server": "Microsoft-HTTPAPI/2.0"}, "shed.outlook.acdc.tm.svc.cloud.microsoft", "Azure"),
+        ({"server": "Tengine"}, "overseas-gateway.1688.com.gds.alibabadns.com", "Alibaba Cloud"),
+        ({}, "www.zju.edu.cn.queniusa.com", "Alibaba Cloud"),
+        ({}, "zclfg-pro.v.bsgslb.cn", "Baishan Cloud"),
+        ({}, "ce5c4cf757a9a3e1.cname.365cyd.cn", "Knownsec"),
         ({"server": "github.com"}, "", ""),
         ({"server": "nginx/1.12.2", "via": "1.1 varnish-v4"}, "", ""),  # 自己搭的 Varnish，不是 Fastly
         ({"server": "nginx"}, "d111111abcdef8.cloudfront.net.", "CloudFront"),

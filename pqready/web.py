@@ -12,7 +12,7 @@ import ssl
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlsplit
 
-UA = "pq-ready/0.2 (TLS readiness survey; student project)"
+UA = "pq-ready/0.3 (TLS readiness survey; student project)"
 MAX_HOPS = 5  # 最多跟几次跳转
 REDIRECTS = (301, 302, 303, 307, 308)
 
@@ -25,6 +25,8 @@ class Visit:
     headers: dict[str, str] = field(default_factory=dict)  # 最后一跳的响应头，键都是小写
     cname: str = ""  # DNS 最终指向的名字，用来认 CDN
     redirect: str = ""  # 首页还想把人带去的另一个主机名（不是 X 和 www.X 的关系，没跟过去）
+    status: int = 0  # 最后一跳的 HTTP 状态码；0 是 TLS 连上了但没等到 HTTP 回应
+    small_hello: bool = False  # 默认的 ClientHello 得不到回应，换成只带传统组的小 ClientHello 才握上手
     error: str = ""  # 没拿到证书时的原因
     unreachable: bool = False  # 443 端口根本连不上
 
@@ -58,6 +60,22 @@ def _same_site(original: str, other: str) -> bool:
     return original.lower().removeprefix("www.") == other.lower().removeprefix("www.")
 
 
+# 常见的两段式后缀：yahoo.co.jp、sina.com.cn 这样的三段域名也是“不带 www 的域名”
+_TWO_PART_SUFFIXES = {
+    "co.uk", "ac.uk", "gov.uk", "org.uk", "co.jp", "ne.jp", "or.jp", "ac.jp", "go.jp",
+    "com.cn", "net.cn", "org.cn", "edu.cn", "gov.cn", "com.hk", "com.tw", "co.kr", "co.in",
+    "com.au", "com.br", "com.mx", "com.sg", "com.tr",
+}
+
+
+def _is_bare(host: str) -> bool:
+    """host 是不是一个不带 www 的域名本身（stanford.edu、yahoo.co.jp），而不是它下面的某个子域名。"""
+    labels = host.split(".")
+    if host.replace(".", "").isdigit() or ":" in host:  # IP 地址
+        return False
+    return len(labels) == 2 or (len(labels) == 3 and ".".join(labels[1:]) in _TWO_PART_SUFFIXES)
+
+
 def _chain(sock) -> list[bytes]:
     get = getattr(sock, "get_unverified_chain", None)  # Python 3.13 起才有；更早的版本只能拿到第一张
     if get:
@@ -66,24 +84,39 @@ def _chain(sock) -> list[bytes]:
     return [der] if der else []
 
 
-def _fetch(scheme: str, host: str, port: int, path: str, timeout: float):
+class NoAnswer(ssl.SSLError):
+    """TLS 握手阶段对方没有正常回应：超时，或者直接断开。和回一个 alert 明确拒绝不是一回事。"""
+
+
+def _context(small_hello: bool = False) -> ssl.SSLContext:
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False  # 只是测量，不校验证书
+    ctx.verify_mode = ssl.CERT_NONE
+    # 很老的服务器不支持安全重协商（RFC 5746）。OpenSSL 3 默认不连，浏览器照连。实测 www.ccb.com
+    ctx.options |= getattr(ssl, "OP_LEGACY_SERVER_CONNECT", 0x4)
+    if small_hello:
+        ctx.set_ecdh_curve("prime256v1")  # ClientHello 里只留一个传统组，不带后量子密钥，一个包就能装下
+    return ctx
+
+
+def _fetch(scheme: str, host: str, port: int, path: str, timeout: float, small_hello: bool = False):
     """发一个 GET，只读响应头。返回 (状态码, 响应头, TLS 版本, 证书链)。
 
-    TCP 连不上抛普通的 OSError；TCP 连上了但 TLS 握手没成，抛 ssl.SSLError。
+    TCP 连不上抛普通的 OSError；TCP 连上了但 TLS 握手没成，抛 ssl.SSLError（对方没回应时是 NoAnswer）。
+    TLS 连上了但没等到 HTTP 回应，状态码是 0。
     """
     sock = socket.create_connection((host, port), timeout=timeout)
     try:
         version, chain = "", []
         if scheme == "https":
-            ctx = ssl.create_default_context()
-            ctx.check_hostname = False  # 只是测量，不校验证书
-            ctx.verify_mode = ssl.CERT_NONE
             try:
-                sock = ctx.wrap_socket(sock, server_hostname=host)
+                sock = _context(small_hello).wrap_socket(sock, server_hostname=host)
+            except ssl.SSLEOFError as e:
+                raise NoAnswer(1, "TLS 握手没完成：对方断开了连接") from e
             except ssl.SSLError:
                 raise
             except OSError as e:  # 握手阶段超时或被断开：服务器是连得上的
-                raise ssl.SSLError(1, f"TLS 握手没完成：{why(e)}") from e
+                raise NoAnswer(1, f"TLS 握手没完成：{why(e)}") from e
             version = sock.version() or ""
             chain = _chain(sock)
             conn = http.client.HTTPSConnection(host, port, timeout=timeout)
@@ -115,50 +148,92 @@ def _cname(host: str) -> str:
 
 
 def visit(host: str, port: int = 443, timeout: float = 10.0) -> Visit:
-    """访问 https://host/，在 X 和 www.X 之间跟着跳转走，返回最后一个 TLS 握手成功的主机。"""
+    """访问 https://host/，在 X 和 www.X 之间找到主站，返回最后一个 TLS 握手成功的主机。
+
+    - X 跳到 www.X（或者反过来）：跟过去。跳去别的主机名：不跟，记在 redirect 里。
+    - X 解析不了，或者 X 既不给页面也不跳转（没有 HTTP 回应、4xx、5xx）：看一眼 www.X。
+      www.X 能正常给出页面，主站就是它；它也不行、或者只是跳回 X，就还是 X。
+    - 握手时对方不回应：换成只带传统组的小 ClientHello 再试一次（small_hello）。
+    """
+    host = host.lower()
+    bare = port == 443 and _is_bare(host)  # 清单里写的是不带 www 的域名
     result: Visit | None = None
     first_error: Exception | None = None
     elsewhere = ""  # 跳转想去、但没跟过去的另一个主机名
-    scheme, h, p, path = "https", host.lower(), port, "/"
+    small = False  # 这个网站是不是要用小 ClientHello 才握得上手
+    probing: Visit | None = None  # 正在试探 www.X 时，这里放着 X 的访问结果
+    tried_www = False
+    scheme, h, p, path = "https", host, port, "/"
     seen = set()
-    for _ in range(MAX_HOPS + 1):
-        if (scheme, h, p, path) in seen:  # 跳转绕回来了
+    hops = 0  # 跟了几次跳转
+    for _ in range(4 * MAX_HOPS):  # 保险用的上限：重试和试探都算上也到不了这么多次
+        if (scheme, h, p, path, small) in seen:  # 跳转绕回来了
             break
-        seen.add((scheme, h, p, path))
+        seen.add((scheme, h, p, path, small))
         try:
-            status, headers, version, chain = _fetch(scheme, h, p, path, timeout)
+            status, headers, version, chain = _fetch(scheme, h, p, path, timeout, small)
         except (OSError, http.client.HTTPException) as e:
-            if first_error is None:
-                first_error = e
-            if scheme == "https" and h == host.lower() and p == 443 and not result:
-                scheme, p = "http", 80  # 根域名的 443 不通：看看 80 端口会不会把人带到主站
+            if isinstance(e, NoAnswer) and not small:
+                small = True  # 对方不回应：可能是处理不了带后量子密钥的大 ClientHello，换小的重试这一跳
+                first_error = first_error or e
+                continue
+            if probing is not None:  # 试探 www.X 没成：就测 X
+                break
+            first_error = first_error or e
+            if isinstance(e, socket.gaierror) and bare and h == host and not tried_www:
+                tried_www, h = True, "www." + host  # X 没有地址记录（实测 bop.gov）：主站在 www.X
+                continue
+            if scheme == "https" and h == host and p == 443 and not result:
+                scheme, p, small = "http", 80, False  # X 的 443 不通：看看 80 端口会不会把人带到主站
                 continue
             break
+
+        location = headers.get("location") if status in REDIRECTS else None
+        nxt = nxt_port = None
+        if location:
+            default = 443 if scheme == "https" else 80
+            here = f"{scheme}://{h if p == default else f'{h}:{p}'}{path}"
+            try:
+                nxt = urlsplit(urljoin(here, location))
+                nxt_port = nxt.port
+            except ValueError:  # Location 写得不成样子（比如端口不是数字）
+                nxt = None
+            if nxt is not None and (nxt.scheme not in ("http", "https") or not nxt.hostname):
+                nxt = None
+        no_page = status == 0 or status >= 400
+
+        if probing is not None:
+            # 试探 www.X 的结果：它也不给页面、或者只是把人送回 X，主站就还是 X
+            if no_page or (nxt is not None and nxt.hostname.lower() == host):
+                break
+            probing = None
         if scheme == "https":
-            result = Visit(host=_name(h, p), tls_version=version, chain=chain, headers=headers)
-        location = headers.get("location")
-        if status not in REDIRECTS or not location:
-            break
-        default = 443 if scheme == "https" else 80
-        here = f"{scheme}://{h if p == default else f'{h}:{p}'}{path}"
-        try:
-            nxt = urlsplit(urljoin(here, location))
-            nxt_port = nxt.port
-        except ValueError:  # Location 写得不成样子（比如端口不是数字）
-            break
-        if nxt.scheme not in ("http", "https") or not nxt.hostname:
+            result = Visit(host=_name(h, p), tls_version=version, chain=chain, headers=headers, status=status, small_hello=small)
+
+        if nxt is None:
+            if no_page and bare and scheme == "https" and h == host and not tried_www:
+                tried_www, probing = True, result  # X 没给页面也没跳转：试探 www.X
+                scheme, h, p, path, small = "https", "www." + host, 443, "/", False
+                continue
             break
         if not _same_site(host, nxt.hostname):
             elsewhere = nxt.hostname.lower()  # 跳去了别的主机：不跟，只记下来
             break
+        hops += 1
+        if hops > MAX_HOPS:
+            break
+        if nxt.hostname.lower() != h:
+            small = False  # 换了一台主机：重新从默认的 ClientHello 试起
         scheme, h = nxt.scheme, nxt.hostname.lower()
         p = nxt_port or (443 if scheme == "https" else 80)
         path = (nxt.path or "/") + (f"?{nxt.query}" if nxt.query else "")
 
+    if probing is not None:
+        result = probing
     if result is None:
         tcp_level = first_error is not None and not isinstance(first_error, ssl.SSLError)
         return Visit(
-            host=_name(host.lower(), port),
+            host=_name(host, port),
             error=why(first_error) if first_error else "没有拿到证书",
             unreachable=tcp_level,
             redirect=elsewhere,
@@ -176,23 +251,28 @@ _CDN_BY_NAME = [
     ("Cloudflare", (".cloudflare.net", ".cloudflare.com")),
     ("CloudFront", (".cloudfront.net",)),
     ("Fastly", (".fastly.net", ".fastlylb.net")),
-    ("Azure", (".azureedge.net", ".azurefd.net", ".msedge.net", ".t-msedge.net", ".azurewebsites.net", ".trafficmanager.net", ".cloudapp.azure.com")),
+    ("Azure", (".azureedge.net", ".azurefd.net", ".msedge.net", ".t-msedge.net", ".azurewebsites.net", ".trafficmanager.net", ".cloudapp.azure.com", ".svc.cloud.microsoft")),
     ("Google", (".googlehosted.com", ".ghs.google.com")),
+    ("Meta", (".c10r.facebook.com", ".c10r.instagram.com", ".cdn.whatsapp.net", ".fbcdn.net")),
     ("AWS", (".elb.amazonaws.com", ".awsglobalaccelerator.com")),
     ("Imperva", (".incapdns.net", ".impervadns.net")),
     ("Edgio", (".edgecastcdn.net", ".llnwd.net", ".edgio.net")),
     ("WordPress VIP", (".go-vip.net", ".go-vip.co")),
     ("Netlify", (".netlifyglobalcdn.com", ".netlify.app", ".netlify.com")),
     ("Vercel", (".vercel-dns.com", ".vercel.app")),
-    ("Alibaba Cloud", (".alikunlun.com", ".kunlunsl.com", ".kunlunaq.com", ".kunluncan.com", ".kunlunca.com", ".alicdn.com", ".tbcache.com")),
+    ("Alibaba Cloud", (".alikunlun.com", ".alicdn.com", ".tbcache.com", ".cdngslb.com", ".alibabadns.com")),
     ("Tencent Cloud", (".dnsv1.com", ".dnsv1.com.cn", ".tcdn.qq.com", ".cdntip.com", ".qcloudcdn.com")),
     ("Wangsu", (".wscdns.com", ".wsglb0.com", ".wsdvs.com", ".cdn20.com", ".lxdns.com")),
     ("Baidu", (".bdydns.com", ".jomodns.com", ".shifen.com", ".wshifen.com", ".yunjiasu-cdn.net")),
     ("Huawei Cloud", (".cdnhwc1.com", ".cdnhwc2.com", ".cdnhwc3.com")),
+    ("Baishan Cloud", (".bsgslb.cn", ".bsgslb.com", ".trpcdn.net")),
+    ("Knownsec", (".365cyd.cn", ".365cyd.com", ".365cyd.net")),  # 知道创宇的创宇盾
 ]
-# 名字中间带这些片段的（末尾的数字会变）
+# 名字中间带这些片段的（后面跟着的几个字母或数字会变）
 _CDN_BY_NAME_PART = [
     ("Tencent Cloud", ".eo.dnse"),  # 腾讯云 EdgeOne：www.qq.com.eo.dnse2.com
+    ("Alibaba Cloud", ".kunlun"),  # 阿里云 CDN：www.163.com.w.kunluncan.com
+    ("Alibaba Cloud", ".queniu"),  # 阿里云全站加速：www.zju.edu.cn.queniusa.com
 ]
 
 
@@ -233,6 +313,8 @@ def detect_cdn(headers: dict[str, str], cname: str = "") -> str:
         return "Tencent Cloud"
     if "x-ws-request-id" in h:
         return "Wangsu"
+    if server.startswith("awselb"):
+        return "AWS"
     if server == "netlify" or "x-nf-request-id" in h:
         return "Netlify"
     if server == "vercel" or "x-vercel-id" in h:

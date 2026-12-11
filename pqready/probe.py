@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import re
 import shutil
@@ -15,6 +16,7 @@ PQ_CANDIDATES = (PQ_GROUP, "SecP256r1MLKEM768", "SecP384r1MLKEM1024")
 CLASSIC_GROUPS = "X25519:P-256:P-384"  # 只给传统组：用来排除“带后量子 key share 的 ClientHello 握不了手”
 MIN_OPENSSL = (3, 5)
 _CURVES = {"prime256v1": "P-256", "secp384r1": "P-384", "secp521r1": "P-521"}
+_ALERTS = {40: "握手失败", 47: "参数不合法", 70: "协议版本不支持", 80: "内部错误", 86: "不接受降级", 109: "缺少扩展", 112: "不认识这个域名"}
 
 
 @dataclass
@@ -22,7 +24,7 @@ class HandshakeResult:
     ok: bool  # 握手是否成功
     detail: str = ""  # 失败时的原因
     # 失败的方式："alert" 服务器回了 TLS alert / "closed" 服务器直接关了连接 /
-    # "timeout" 超时 / "other" 其他（连不上、连接被重置等）
+    # "reset" 连接被对方重置 / "timeout" 超时 / "other" 其他（比如连不上）
     failure: str = ""
     group: str = ""  # 成功时协商出的密钥交换组
     sig: str = ""  # 成功时服务器握手签名用的算法，如 ecdsa_secp256r1_sha256
@@ -30,7 +32,7 @@ class HandshakeResult:
 
     @property
     def how(self) -> str:
-        """一句话结果，写进 CSV：ok / alert 40 / closed / timeout / other。"""
+        """一句话结果，写进 CSV：ok / alert 40 / closed / reset / timeout / other。"""
         if self.ok:
             return "ok"
         return f"alert {self.alert}" if self.alert is not None else self.failure
@@ -61,18 +63,21 @@ def negotiated_group(output: str) -> str:
 def find_openssl() -> str:
     """找到可用的 OpenSSL 3.5+ 命令行，返回可执行文件路径。
 
-    先看环境变量 PQREADY_OPENSSL，没有再找 brew 装的 openssl@3。
+    先看环境变量 PQREADY_OPENSSL；没有就找 brew 装的 openssl@3；没有 Homebrew（比如 Linux）就用 PATH 里的 openssl。
     找不到、运行不了、是 LibreSSL 或版本低于 3.5，都 raise RuntimeError。
     """
     path = os.environ.get("PQREADY_OPENSSL")
     if not path:
         brew = shutil.which("brew")
-        if brew is None:
-            raise RuntimeError("没找到 Homebrew：先装 Homebrew，再 brew install openssl@3")
-        prefix = subprocess.run(
-            [brew, "--prefix", "openssl@3"], capture_output=True, text=True
-        ).stdout.strip()
-        path = os.path.join(prefix, "bin", "openssl")
+        if brew:
+            prefix = subprocess.run(
+                [brew, "--prefix", "openssl@3"], capture_output=True, text=True
+            ).stdout.strip()
+            path = os.path.join(prefix, "bin", "openssl")
+        else:
+            path = shutil.which("openssl")
+            if path is None:
+                raise RuntimeError("没找到 openssl：macOS 上先装 Homebrew 再 brew install openssl@3，Linux 上装系统自带的 OpenSSL 3.5 以上")
 
     try:
         out = subprocess.run([path, "version"], capture_output=True, text=True).stdout
@@ -138,11 +143,16 @@ def handshake_raw(
     error_line = next((line for line in err if ":error:" in line), "")
     alert = re.search(r"SSL alert number (\d+)", error_line)
     if alert:  # 服务器回了 TLS alert：明确拒绝
-        return HandshakeResult(False, error_line, "alert", alert=int(alert[1])), raw
+        number = int(alert[1])
+        name = _ALERTS.get(number)
+        return HandshakeResult(False, f"服务器回了 TLS alert {number}" + (f"（{name}）" if name else ""), "alert", alert=number), raw
     if "unexpected eof while reading" in error_line:  # 服务器什么都没回就断开
-        return HandshakeResult(False, error_line, "closed"), raw
+        return HandshakeResult(False, "服务器没回应就断开了连接", "closed"), raw
     if p.returncode == 0:  # 服务器回了 close_notify 就断开：OpenSSL 不报错，退出码也是 0
         return HandshakeResult(False, "服务器没握手就关闭了连接（close_notify）", "closed"), raw
+    # 对方直接重置了连接。OpenSSL 打印的是 write:errno=54 这样的行（macOS 是 54，Linux 是 104）
+    if "Connection reset" in stderr or re.search(rf"\b(?:read|write):errno={errno.ECONNRESET}\b", stderr):
+        return HandshakeResult(False, "连接被对方重置", "reset"), raw
     return HandshakeResult(False, error_line or (err[-1] if err else f"退出码 {p.returncode}"), "other"), raw
 
 

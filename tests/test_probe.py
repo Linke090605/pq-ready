@@ -7,6 +7,7 @@
 import os
 import re
 import socket
+import struct
 import subprocess
 import threading
 import time
@@ -73,12 +74,36 @@ def test_env_var_wins(monkeypatch, tmp_path):
     assert find_openssl() == str(link)
 
 
-@pytest.mark.skipif(not os.path.exists("/usr/bin/openssl"), reason="没有系统自带的 openssl")
-def test_rejects_macos_libressl(monkeypatch):
-    monkeypatch.setenv("PQREADY_OPENSSL", "/usr/bin/openssl")
-    with pytest.raises(RuntimeError) as exc:
+def fake_openssl(tmp_path, version_line):
+    """一个假的 openssl：不管问什么都只打印这一行版本号。"""
+    path = tmp_path / "fake-openssl"
+    path.write_text(f'#!/bin/sh\necho "{version_line}"\n', encoding="utf-8")
+    path.chmod(0o755)
+    return str(path)
+
+
+@pytest.mark.parametrize("version_line", ["LibreSSL 3.3.6", "OpenSSL 3.0.13 30 Jan 2024 (Library: OpenSSL 3.0.13 30 Jan 2024)"])
+def test_rejects_libressl_and_old_openssl(monkeypatch, tmp_path, version_line):
+    # Mac 自带的是 LibreSSL；3.5 之前的 OpenSSL 不认识后量子混合组
+    monkeypatch.setenv("PQREADY_OPENSSL", fake_openssl(tmp_path, version_line))
+    with pytest.raises(RuntimeError, match="需要 OpenSSL 3.5 以上") as exc:
         find_openssl()
     assert exc.type is not NotImplementedError
+
+
+def test_without_homebrew_the_openssl_on_path_is_used(monkeypatch, tmp_path):
+    # Linux 上没有 Homebrew：用 PATH 里的 openssl（每周自动扫描就是这样跑的）
+    fake = fake_openssl(tmp_path, "OpenSSL 3.5.10 1 Dec 2026 (Library: OpenSSL 3.5.10 1 Dec 2026)")
+    monkeypatch.delenv("PQREADY_OPENSSL", raising=False)
+    monkeypatch.setattr("pqready.probe.shutil.which", lambda name: fake if name == "openssl" else None)
+    assert find_openssl() == fake
+
+
+def test_no_openssl_at_all(monkeypatch):
+    monkeypatch.delenv("PQREADY_OPENSSL", raising=False)
+    monkeypatch.setattr("pqready.probe.shutil.which", lambda name: None)
+    with pytest.raises(RuntimeError, match="没找到 openssl"):
+        find_openssl()
 
 
 def test_openssl_knows_all_three_hybrid_groups():
@@ -96,6 +121,25 @@ def test_how():
     assert HandshakeResult(False, "…", "alert", alert=40).how == "alert 40"
     assert HandshakeResult(False, "…", "closed").how == "closed"
     assert HandshakeResult(False, "超时（10 秒）", "timeout").how == "timeout"
+
+
+def test_reset_is_its_own_kind_of_failure():
+    # 对方收到 ClientHello 就重置连接，不回 alert（实测 outlook.live.com 对只有后量子组的握手就是这样）
+    with socket.socket() as srv:
+        srv.bind(("127.0.0.1", 0))
+        srv.listen()
+
+        def reset_once():
+            conn, _ = srv.accept()
+            conn.recv(4096)
+            conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))  # 关的时候发 RST
+            conn.close()
+
+        thread = threading.Thread(target=reset_once, daemon=True)
+        thread.start()
+        r = handshake("127.0.0.1", srv.getsockname()[1])
+        thread.join()
+    assert (r.ok, r.failure, r.how, r.detail) == (False, "reset", "reset", "连接被对方重置")
 
 
 # ---------- 从 s_client 的输出里读密钥交换组 ----------

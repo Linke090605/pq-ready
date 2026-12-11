@@ -1,6 +1,7 @@
 """第 4 周验收：report.py。不联网：用一份手写的小结果文件，检查报告里的数字和图。"""
 
 import csv
+import re
 
 import pytest
 
@@ -121,6 +122,158 @@ def test_grade_chart_with_empty_grades(tmp_path, counts):
     out = tmp_path / "reports"
     report.make_report(write_results(tmp_path / "results.csv", rows), str(out))
     assert is_png(out / "grades.png") and is_png(out / "support.png")
+
+
+# ---------- 平台、握手细节、证书 ----------
+
+def site(host, cdn, tls13=True, pq=True, group="X25519MLKEM768", sig="ecdsa_secp256r1_sha256", days=90, **kw):
+    points = (50 if pq else 0) + (20 if tls13 else 0) + 25
+    grade = "A" if points >= 85 else "B" if points >= 65 else "C" if points >= 40 else "D"
+    base = dict(category="科技", cdn=cdn, tls13=tls13, pq_kex=pq, default_group=group if tls13 else "", sig_alg=sig if tls13 else "",
+                key_type="EC", key_bits=256, cert_lifetime_days=days, scanned_at="2026-12-11T05:00:00Z")
+    base.update(kw)
+    return row(host, points, grade, **base)
+
+
+DETAILED = [
+    site("a1.example", "Akamai"), site("a2.example", "Akamai"), site("a3.example", "Akamai"),
+    site("a4.example", "Akamai", tls13=False, pq=False, days=199, key_type="RSA", key_bits=2048),
+    site("c1.example", "Cloudflare"), site("c2.example", "Cloudflare"), site("c3.example", "Cloudflare", days=30),
+    site("w1.example", "Wangsu", pq=False, group="X25519", sig="rsa_pss_rsae_sha256", days=365),
+    site("w2.example", "Wangsu", pq=False, group="X25519", sig="rsa_pss_rsae_sha256", days=397),
+    site("w3.example", "Wangsu", pq=False, group="P-256", sig="rsa_pss_rsae_sha256", days=199),
+    site("n1.example", "Netlify"),  # 只有一个网站的平台：并进“其他平台”
+    site("late.example", "", group="X25519"),  # 支持后量子，但默认握手选了传统组
+    site("old.example", "", tls13=False, pq=False, pq_hello="stalled", days=199),
+]
+
+
+def test_platform_section(tmp_path):
+    out = tmp_path / "reports"
+    report.make_report(write_results(tmp_path / "results.csv", DETAILED), str(out))
+    md = (out / "report.md").read_text(encoding="utf-8")
+    assert "## CDN 和托管平台" in md and is_png(out / "platforms.png") and "](platforms.png)" in md
+    # 按网站数从多到少；网站少的并成一行；没认出来的放最后
+    table = [line for line in md.splitlines() if line.startswith(("| Akamai", "| Cloudflare", "| Wangsu", "| 其他平台", "| 没认出来"))]
+    assert table == [
+        "| Akamai | 4 | 3 / 4 | 3 / 4 |",
+        "| Cloudflare | 3 | 3 / 3 | 3 / 3 |",
+        "| Wangsu | 3 | 3 / 3 | 0 / 3 |",
+        "| 其他平台 | 1 | 1 / 1 | 1 / 1 |",
+        "| 没认出来 | 2 | 1 / 2 | 1 / 2 |",
+    ]
+    assert "**CDN 和托管平台**：11 / 13 个网站认出了平台。网站最多的几家，后量子支持数是 Akamai 3 / 4、Cloudflare 3 / 3、Wangsu 0 / 3。" in md
+    assert "全部支持后量子" not in md  # Wangsu 上有 TLS 1.3 却没有后量子，这句话就不能说
+    assert "| a1.example | 科技 | 95 | A | ✓ | ✓ | EC 256 | 90 天 | Akamai |" in md  # 明细表多了平台一列
+
+
+def test_platform_sentence_when_pq_comes_with_tls13(tmp_path):
+    rows = [r for r in DETAILED if r["cdn"] in ("Akamai", "Cloudflare")]
+    out = tmp_path / "reports"
+    report.make_report(write_results(tmp_path / "results.csv", rows), str(out))
+    assert "这几家上开了 TLS 1.3 的网站全部支持后量子。" in (out / "report.md").read_text(encoding="utf-8")
+
+
+def test_handshake_and_certificate_sections(tmp_path):
+    out = tmp_path / "reports"
+    report.make_report(write_results(tmp_path / "results.csv", DETAILED), str(out))
+    md = (out / "report.md").read_text(encoding="utf-8")
+    assert "**默认握手**：不特意只给后量子组、像浏览器那样握手时，7 / 13（54%）协商出的就是后量子混合组。" in md
+    assert "| X25519MLKEM768 | 后量子混合 | 7 |" in md and "| X25519 | 传统 | 3 |" in md and "| P-256 | 传统 | 1 |" in md
+    assert "有 1 个网站支持后量子混合组，但默认握手时选的是传统组：late.example。" in md
+    assert "| ecdsa_secp256r1_sha256 | 8 |" in md and "| rsa_pss_rsae_sha256 | 3 |" in md
+    assert "没有一个用后量子签名" in md
+    assert "**不兼容**：1 个网站对带后量子密钥的 ClientHello 不回应，只带传统组的才有回应：old.example。" in md
+    assert "只带传统组的才有回应的网站（1 个）：old.example。" in md
+    # 证书有效期分组：30 天 1 张，90 天 7 张，199 天 3 张，365 和 397 天各 1 张
+    for line in ("| ≤ 47 | 1 |", "| 48–100 | 7 |", "| 101–200 | 3 |", "| 201–398 | 2 |", "| > 398 | 0 |", "| EC 256 | 12 |", "| RSA 2048 | 1 |"):
+        assert line in md, line
+    assert is_png(out / "lifetimes.png")
+
+
+def test_pq_signature_is_noticed(tmp_path):
+    rows = [site("pq.example", "", sig="mldsa65")]
+    out = tmp_path / "reports"
+    report.make_report(write_results(tmp_path / "results.csv", rows), str(out))
+    md = (out / "report.md").read_text(encoding="utf-8")
+    assert "| mldsa65 | 1 |" in md and "没有一个用后量子签名" not in md
+
+
+# ---------- 英文版 ----------
+
+def test_english_report(tmp_path):
+    out = tmp_path / "reports"
+    rows = DETAILED + [SAMPLE[2], SAMPLE[-1]]  # 再加一个需要复查的、一个没测成的
+    report.make_report(write_results(tmp_path / "results.csv", rows), str(out), lang="en")
+    md = (out / "report.en.md").read_text(encoding="utf-8")
+    assert not (out / "report.md").exists()  # 英文版不动中文版的文件
+    assert "15 sites scanned: 14 measured, 1 not measured." in md
+    assert "**Post-quantum key exchange**: 8 / 14 (57%)" in md
+    assert "most common in Tech (8 / 13) and least common in Finance (0 / 1)" in md  # 分类名换成了英文
+    assert "| Akamai | 4 | 3 / 4 | 3 / 4 |" in md and "| Other platforms | 1 | 1 / 1 | 1 / 1 |" in md and "| Not recognized | 3 |" in md
+    assert "| X25519MLKEM768 | post-quantum hybrid | 7 |" in md
+    assert "No site uses a post-quantum signature." in md
+    assert "| a1.example | Tech | 95 | A | ✓ | ✓ | EC 256 | 90 days | Akamai |" in md
+    # 结果文件里的 error 是中文，英文报告里换成英文
+    assert "c.example: post-quantum handshake: timed out (10 s)" in md
+    assert "gone.example: could not connect: DNS lookup failed" in md
+    assert not re.search(r"[\u4e00-\u9fff]", md), "英文报告里不该有中文"
+    for name in ("grades", "support", "categories", "platforms", "lifetimes"):
+        assert is_png(out / f"{name}.en.png"), name
+        assert f"]({name}.en.png)" in md
+
+
+# ---------- 趋势 ----------
+
+def snapshot(folder, day, pq_sites):
+    rows = [site(f"s{i}.example", "", pq=i < pq_sites, group="X25519MLKEM768" if i < pq_sites else "X25519") for i in range(10)]
+    write_results(folder / f"{day}.csv", rows)
+
+
+def test_trend_from_history(tmp_path):
+    history = tmp_path / "history"
+    history.mkdir()
+    snapshot(history, "2026-12-11", 4)
+    snapshot(history, "2026-12-18", 5)
+    snapshot(history, "2027-01-08", 7)
+    (history / "notes.txt").write_text("不是结果文件", encoding="utf-8")
+    (history / "latest.csv").write_text("也不是按日期命名的", encoding="utf-8")
+    out = tmp_path / "reports"
+    report.make_report(write_results(tmp_path / "results.csv", SAMPLE), str(out), history=str(history))
+    md = (out / "report.md").read_text(encoding="utf-8")
+    assert "## 趋势" in md and is_png(out / "trend.png") and "](trend.png)" in md
+    assert "| 2026-12-11 | 10 | 10 / 10（100%） | 4 / 10（40%） | 65 |" in md
+    assert "| 2027-01-08 | 10 | 10 / 10（100%） | 7 / 10（70%） | 80 |" in md
+    assert md.index("| 2026-12-11 |") < md.index("| 2026-12-18 |") < md.index("| 2027-01-08 |")
+
+
+def test_one_snapshot_is_not_a_trend(tmp_path):
+    history = tmp_path / "history"
+    history.mkdir()
+    snapshot(history, "2026-12-11", 4)
+    out = tmp_path / "reports"
+    report.make_report(write_results(tmp_path / "results.csv", SAMPLE), str(out), history=str(history))
+    md = (out / "report.md").read_text(encoding="utf-8")
+    assert "历史目录里只有一次扫描，还画不出趋势。" in md and "| 2026-12-11 | 10 |" in md
+    assert not (out / "trend.png").exists()
+
+
+def test_no_history_no_trend_section(tmp_path):
+    out = tmp_path / "reports"
+    report.make_report(write_results(tmp_path / "results.csv", SAMPLE), str(out), history=str(tmp_path / "missing"))
+    assert "## 趋势" not in (out / "report.md").read_text(encoding="utf-8")
+
+
+def test_command_line_language_and_history(tmp_path, capsys):
+    history = tmp_path / "history"
+    history.mkdir()
+    snapshot(history, "2026-12-11", 4)
+    snapshot(history, "2026-12-18", 5)
+    out = tmp_path / "reports"
+    args = ["report", write_results(tmp_path / "results.csv", DETAILED), "-o", str(out), "--lang", "en", "--history", str(history)]
+    assert main(args) == 0
+    assert "Report written" in capsys.readouterr().out
+    assert "## Trend" in (out / "report.en.md").read_text(encoding="utf-8") and is_png(out / "trend.en.png")
 
 
 def test_command_line(tmp_path, capsys):

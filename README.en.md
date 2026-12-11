@@ -48,17 +48,20 @@ The last three commands run a self-check (is OpenSSL right, try one site), scan 
 
 `bash setup_mac.sh` does the install, the environment and a self-check in one step.
 
-Other systems: point the `PQREADY_OPENSSL` environment variable at an `openssl` binary, version 3.5 or newer. Only macOS has been fully tested so far.
+Linux: if the system `openssl` is 3.5 or newer (it is on Debian 13), it works as is. You can also point the `PQREADY_OPENSSL` environment variable at another binary. The weekly automated scan runs on Linux.
 
 ## Usage
 
 ```bash
 python -m pqready scan TARGETS_FILE -o results.csv
 python -m pqready report results.csv -o reports/
+python -m pqready report results.csv -o reports/ --lang en
 python -m pqready doctor [SITE]
 ```
 
-`doctor` checks the environment and saves one site's raw handshake output to `doctor.txt`.
+- `report --lang en` writes the English version: `report.en.md`, with `.en` in the chart file names too.
+- `scan --history DIR` leaves a copy of the results in DIR, named by date. `report --history DIR` adds a trend section built from those copies.
+- `doctor` checks the environment and saves one site's raw handshake output to `doctor.txt`.
 
 The targets file has one hostname per line:
 
@@ -71,9 +74,9 @@ github.com
 localhost:8443        # a port is allowed
 ```
 
-You can list a root domain or the www host. A root domain is often answered by a different server, so the tool first requests the home page, follows a redirect between X and www.X, and measures the host it lands on (the `scanned_host` column). A redirect to any other hostname (a login page, an overseas site) is not followed, and that name is only recorded in the `redirect` column. When the main site is some other subdomain (home.treasury.gov, for example), list that host directly. `targets/sites50.txt` holds the 50 sites behind the sample results.
+You can list a root domain or the www host. A root domain is often answered by a different server, so the tool first requests the home page, follows a redirect between X and www.X, and measures the host it lands on (the `scanned_host` column). If X does not resolve, or answers with neither a page nor a redirect, the tool also looks at www.X. A redirect to any other hostname (a login page, an overseas site) is not followed, and that name is only recorded in the `redirect` column. When the main site is some other subdomain (home.treasury.gov, for example), list that host directly. `targets/sites50.txt` holds the 50 sites behind the sample results.
 
-`results.csv` has one row per site: the host that was measured, the CDN or hosting platform if recognized and the evidence for it (DNS alias, `Server` and `Via` headers), the four checks, the negotiated key-exchange group, the handshake signature algorithm, the certificate and its chain, score and grade. A non-empty `error` column means a step could not be measured, such as a handshake timeout. That check counts as unsupported and the row is worth rechecking. Unreachable sites get no score, and the reason is in the same column.
+`results.csv` has one row per site: the host that was measured, the CDN or hosting platform if recognized and the evidence for it (DNS alias, `Server` and `Via` headers), the four checks, the negotiated key-exchange group, the handshake signature algorithm, whether the server answers a ClientHello that carries a post-quantum key, the certificate and its chain, score and grade. A non-empty `error` column means a step could not be measured, such as a handshake timeout. That check counts as unsupported and the row is worth rechecking. Unreachable sites get no score, and the reason is in the same column.
 
 ## How it measures
 
@@ -83,7 +86,13 @@ Each site gets three steps, all things a browser normally does, with at least 1 
 2. Handshake with `openssl s_client -tls1_3`. The ClientHello carries both a post-quantum and a classical key share, like a current browser. Success means TLS 1.3 is supported, and the negotiated group and handshake signature algorithm are recorded.
 3. Handshake again offering only post-quantum hybrid groups (X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024). Success means the server supports at least one of them.
 
-A failed handshake is one of two things. If the server clearly refuses (it sends a TLS alert, or in step 3 it simply closes the connection), the check counts as unsupported. A timeout or a connection reset counts as not measured, and the reason goes into `error`. A check that was not measured is tried once more in a different way: step 2 with a ClientHello that carries only classical groups, step 3 unchanged. The protocol version seen in step 1 counts too: if that visit used TLS 1.3, the site is counted as supporting TLS 1.3 even when step 2 did not complete, and `error` says so.
+When a handshake does not succeed, the tool first decides whether the feature is unsupported or simply could not be measured:
+
+- It counts as unsupported when that is certain: the server sent a TLS alert; or the home page visit offered TLS 1.3 and the server chose an older version; or the default handshake works and only the post-quantum one fails (the server closes the connection, or it resets or ignores it and a control handshake with the default settings still works).
+- When it is unclear whether the feature is missing or the network failed, the check is "not measured": it counts as unsupported, and the reason goes into `error`.
+- If the home page visit in step 1 negotiated TLS 1.3, the site counts as supporting TLS 1.3 even when step 2 did not complete, and `error` says so.
+
+Some servers do not answer a ClientHello that carries a post-quantum key at all and only answer one with classical groups (current browsers send a post-quantum key by default). Such sites are marked in the `pq_hello` column. When the home page visit runs into this, it retries with a ClientHello that carries only classical groups.
 
 ## Limits of the results
 
@@ -101,6 +110,16 @@ python -m pytest -q
 ```
 
 Run the first command in one terminal. It starts four local test servers (post-quantum / TLS 1.3 only / TLS 1.2 only / another hybrid group). Run the second in another terminal. A few tests are skipped when the test servers are not running.
+
+## Weekly automated scan
+
+`.github/workflows/weekly-scan.yml` makes GitHub scan `targets/survey.txt` every Monday:
+
+- the results go into `history/`, one file per scan, named by date;
+- the latest reports in Chinese and English, with their charts and a trend chart, go into `docs/latest/`;
+- the job then commits both back to the repository. It can also be started by hand from the Actions page on GitHub.
+
+The job scans from GitHub's servers in the US, so its results can differ slightly from a scan on your own computer. Only this job writes to `history/`, which keeps every point on the trend chart comparable.
 
 ## Responsible use
 
@@ -120,7 +139,10 @@ pqready/
   doctor.py     environment self-check
 tests/          tests and the local test server script
 targets/        site lists: sample.txt (8 sites), sites50.txt (50 sites), survey.txt (269 sites, with the source and selection rule for each category)
+history/        results of the weekly automated scans, one file each
+docs/latest/    report from the latest automated scan
 docs/sample/    sample report
+.github/workflows/weekly-scan.yml   the weekly automated scan
 ```
 
 ## About

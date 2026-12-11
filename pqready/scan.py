@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import csv
+import os
 import re
+import shutil
 import time
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
@@ -11,8 +13,8 @@ from urllib.parse import urlsplit
 from . import cert, probe, score, web
 
 COLUMNS = [
-    "host", "category", "scanned_host", "redirect", "cdn", "cname", "server", "via",
-    "tls13", "tls_version", "pq_kex", "pq_group", "default_group", "sig_alg",
+    "host", "category", "scanned_host", "redirect", "http_status", "cdn", "cname", "server", "via",
+    "tls13", "tls_version", "pq_kex", "pq_group", "default_group", "sig_alg", "pq_hello",
     "key_type", "key_bits", "curve", "cert_lifetime_days", "days_left", "issuer", "chain",
     "score", "grade", "tls13_how", "pq_how", "error", "scanned_at",
 ]
@@ -56,9 +58,12 @@ def scan_one(host: str, port: int = 443) -> dict:
 
     先像浏览器一样访问一次，找到访问者最后落在的主机（scanned_host），后面测的都是它。
     - 连不上：只填 host 和 error，不打分
-    - 服务器明确回绝握手：算“不支持”，不算出错
-    - 握手超时、连接被重置等没测成的情况：那一项按不支持算，原因写进 error
+    - 能确定服务器不支持：算“不支持”，不算出错。能确定的情况有：
+        服务器回了 TLS alert；访问首页时 TLS 1.3 也在候选里，服务器却选了旧版本；
+        默认握手通、只换成后量子组就不通（对方关连接，或者重置、不回应并且对照握手仍然通）
+    - 没测成（说不清是不支持还是网络问题）：那一项按不支持算，原因写进 error
     - OpenSSL 的握手没成功，但访问首页时协商出的就是 TLS 1.3：按支持算，也写进 error
+    - 带后量子密钥的 ClientHello 得不到回应、只带传统组的才有回应：pq_hello 记 stalled
     """
     row = dict.fromkeys(COLUMNS, "")
     row["host"] = host if port == 443 else f"{host}:{port}"
@@ -77,6 +82,7 @@ def scan_one(host: str, port: int = 443) -> dict:
     name, _, number = v.host.partition(":")
     port = int(number or 443)
     row["scanned_host"] = v.host
+    row["http_status"] = v.status  # 0：TLS 连上了，但没等到 HTTP 回应
     row["cdn"] = web.detect_cdn(v.headers, v.cname)
     # 认 CDN 的依据也记下来：DNS 别名最终指向的名字（没有别名就空着）、Server 和 Via 响应头
     row["cname"] = v.cname if v.cname != name else ""
@@ -96,30 +102,41 @@ def scan_one(host: str, port: int = 443) -> dict:
     # 2. TLS 1.3：先用默认的 ClientHello（带后量子和传统两种 key share，和新版浏览器一样）
     tls13 = probe.supports_tls13(name, port)
     default_group = tls13.group
+    stalled = False
     if not tls13.ok and tls13.failure != "alert":
-        # 没测成。换成只带传统组的小 ClientHello 再试，排除“服务器处理不了带后量子的大 ClientHello”
+        # 没等到明确的答复。换成只带传统组的小 ClientHello 再试
         classic = probe.supports_tls13_classic(name, port)
-        if classic.ok:
-            errors.append(f"默认握手失败（{tls13.detail}），只给传统密钥交换组才成功")
-        if classic.ok or classic.failure == "alert":
+        answered = classic.ok or classic.failure == "alert"
+        # 带后量子密钥的大 ClientHello 没人理，小的却有答复（第 1 步访问首页时也是这样），问题就出在后量子那部分
+        big_hello_worked = bool(v.tls_version) and not v.small_hello
+        stalled = tls13.failure in ("timeout", "reset", "closed") and (answered or v.small_hello) and not big_hello_worked
+        if answered:
             tls13 = classic
-    # 第 1 步访问首页时 Python 自己也握了一次手：它协商出 TLS 1.3，就说明服务器支持
-    seen_tls13 = v.tls_version == "TLSv1.3"
+    # 第 1 步访问首页时 Python 自己也握了一次手，那次 TLS 1.3 也在候选里
+    seen_tls13 = v.tls_version == "TLSv1.3"  # 协商出了 1.3：服务器支持
+    chose_older = v.tls_version in ("TLSv1", "TLSv1.1", "TLSv1.2")  # 服务器选了旧版本：它不支持 1.3
     has_tls13 = tls13.ok or seen_tls13
     if seen_tls13 and not tls13.ok:
         errors.append(f"OpenSSL 的握手没成功（{tls13.detail}），但访问首页时用的就是 TLS 1.3，按支持算")
 
-    # 3. 后量子：只给后量子混合组。没测成（超时、连接被重置）可能只是网络抖动，再试一次
+    # 3. 后量子：只给后量子混合组
     pq = None
+    refused = False  # 没有回 alert，但能确定是不支持
     if has_tls13:
         pq = probe.supports_pq_kex(name, port)
-        if not pq.ok and pq.failure in ("timeout", "other"):
-            pq = probe.supports_pq_kex(name, port)
+        if not pq.ok and pq.failure in ("timeout", "reset", "other"):
+            pq = probe.supports_pq_kex(name, port)  # 可能只是网络抖动：再试一次
+        if not pq.ok and pq.failure != "alert":
+            if stalled:
+                refused = True  # 这台服务器本来就处理不了带后量子密钥的 ClientHello
+            elif tls13.ok and pq.failure == "closed":
+                refused = True  # 刚握手成功，只换了密钥交换组，对方就关连接
+            elif tls13.ok and pq.failure in ("timeout", "reset"):
+                # 对照：默认握手现在还通，说明不是网络问题，是对方不接受只有后量子组的握手
+                refused = probe.supports_tls13(name, port).ok
 
-    # 什么算“明确不支持”：服务器回了 TLS alert。
-    # 后量子那次还多一种：OpenSSL 刚用 TLS 1.3 握手成功，只换了密钥交换组，服务器就直接关连接。
-    tls13_clear = has_tls13 or tls13.failure == "alert"
-    pq_clear = pq is None or pq.ok or pq.failure == "alert" or (pq.failure == "closed" and tls13.ok)
+    tls13_clear = has_tls13 or tls13.failure == "alert" or chose_older
+    pq_clear = pq is None or pq.ok or pq.failure == "alert" or refused
     if not tls13_clear:
         errors.append(f"TLS 1.3 握手：{tls13.detail}")
     if not pq_clear:
@@ -134,6 +151,7 @@ def scan_one(host: str, port: int = 443) -> dict:
     row["tls13_how"] = tls13.how  # OpenSSL 那次握手的结果；和 tls13 对不上时看 error
     row["default_group"] = default_group
     row["sig_alg"] = tls13.sig
+    row["pq_hello"] = "stalled" if stalled else ""
     row["pq_kex"] = bool(pq and pq.ok)
     row["pq_how"] = pq.how if pq else ""
     row["pq_group"] = pq.group if pq else ""
@@ -164,11 +182,18 @@ def _summary(row: dict) -> str:
     mark = {True: "✓", False: "✗"}
     cert_part = f"证书 {row['cert_lifetime_days']} 天  {row['key_type']} {row['key_bits']}" if row["key_type"] else "证书 ?"
     text = f"{where}TLS 1.3 {mark[row['tls13']]}  后量子 {mark[row['pq_kex']]}  {cert_part}  → {row['score']} {row['grade']}"
-    return f"{text}  （{row['error']}）" if row["error"] else text
+    notes = [row["error"]] if row["error"] else []
+    if row["pq_hello"]:
+        notes.append("带后量子密钥的 ClientHello 得不到回应")
+    return f"{text}  （{'；'.join(notes)}）" if notes else text
 
 
-def scan_file(targets_path: str, output_csv: str, delay: float = 1.0) -> None:
-    """扫描整个列表并写 CSV。两个域名之间至少间隔 1 秒，扫完一个写一行。"""
+def scan_file(targets_path: str, output_csv: str, delay: float = 1.0, history: str | None = None) -> None:
+    """扫描整个列表并写 CSV。两个域名之间至少间隔 1 秒，扫完一个写一行。
+
+    给了 history 目录，扫完后在里面留一份按开始扫描那天（UTC）命名的副本，同一天再扫会覆盖。
+    """
+    started = datetime.now(timezone.utc)
     targets = _read(targets_path)
     probe.pq_groups()  # 一开始就检查 OpenSSL：版本不够或不认识后量子组直接报错，免得整批都被误判
     delay = max(delay, MIN_DELAY)
@@ -194,3 +219,8 @@ def scan_file(targets_path: str, output_csv: str, delay: float = 1.0) -> None:
             print(f"[{i:>{len(str(len(targets)))}}/{len(targets)}] {target:<24} {_summary(row)}", flush=True)
 
     print(f"扫完 {len(targets)} 个，{failed} 个没测成，结果在 {output_csv}")
+    if history:
+        os.makedirs(history, exist_ok=True)
+        copy = os.path.join(history, f"{started:%Y-%m-%d}.csv")
+        shutil.copyfile(output_csv, copy)
+        print(f"历史副本：{copy}")
