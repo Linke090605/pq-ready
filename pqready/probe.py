@@ -92,9 +92,11 @@ def find_openssl() -> str:
     return path
 
 
-def command(host: str, port: int = 443, groups: str | None = None) -> list[str]:
-    """拼出一次握手要运行的命令。"""
-    cmd = [find_openssl(), "s_client", "-connect", f"{host}:{port}", "-servername", host, "-tls1_3"]
+def command(host: str, port: int = 443, groups: str | None = None, version: str | None = "1.3") -> list[str]:
+    """拼出一次握手要运行的命令。version 是 "1.3"、"1.2"，或者 None（不限版本，让双方自己商量）。"""
+    cmd = [find_openssl(), "s_client", "-connect", f"{host}:{port}", "-servername", host]
+    if version:
+        cmd.append("-tls" + version.replace(".", "_"))
     if groups:
         cmd += ["-groups", groups]
     return cmd
@@ -123,9 +125,13 @@ def handshake_raw(
     *,
     groups: str | None = None,
     timeout: float = 10.0,
+    version: str | None = "1.3",
 ) -> tuple[HandshakeResult, str]:
-    """握手一次，返回 (结果, OpenSSL 的原始输出)。原始输出给自检和排查用。"""
-    cmd = command(host, port, groups)
+    """握手一次，返回 (结果, OpenSSL 的原始输出)。原始输出给自检和排查用。
+
+    扫描只用默认的 version="1.3"。自检排查时会换成 "1.2" 或 None（不限版本），看服务器到底肯用什么握手。
+    """
+    cmd = command(host, port, groups, version)
     try:
         # input=b"" 相当于 </dev/null：握手完就退出
         p = subprocess.run(cmd, input=b"", capture_output=True, timeout=timeout)
@@ -134,7 +140,11 @@ def handshake_raw(
 
     stdout, stderr = p.stdout.decode(errors="replace"), p.stderr.decode(errors="replace")
     raw = f"$ {' '.join(cmd)}\n退出码 {p.returncode}\n--- 标准输出 ---\n{stdout}\n--- 错误输出 ---\n{stderr}\n"
-    if p.returncode == 0 and "New, TLSv1.3" in stdout + stderr:
+    if version == "1.3":
+        done = "New, TLSv1.3" in stdout + stderr
+    else:  # 握手没成时这一行是 "New, (NONE), Cipher is (NONE)"
+        done = re.search(r"^New, \S+, Cipher is (?!\(NONE\))\S", stdout, re.M) is not None
+    if p.returncode == 0 and done:
         sig = re.search(r"Peer signature type: (\S+)", stdout)
         return HandshakeResult(True, group=negotiated_group(stdout), sig=sig[1] if sig else ""), raw
 

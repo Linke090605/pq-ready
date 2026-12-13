@@ -17,18 +17,20 @@ Grades: A ≥ 85, B 65–84, C 40–64, D < 40.
 
 ## Sample results
 
-Scanned from the US on December 9, 2026: the main sites of 50 organizations, 10 each from tech, finance, universities, US government, and Chinese websites.
+Scanned from the US on December 11, 2026: 269 websites (47 global top sites, 50 in finance, 72 universities, 50 US government, 50 Chinese websites). The list and the selection rule for each category are in `targets/survey.txt`.
 
-- 36 (72%) support post-quantum key exchange, and 44 (88%) support TLS 1.3.
-- Grades: 19 A, 17 B, 1 C, 13 D.
-- All 50 certificates use RSA or elliptic-curve keys. Key exchange is migrating; signatures have not started.
-- A first pass scanned root domains (stanford.edu instead of www.stanford.edu) and found only 23 with post-quantum key exchange. A root domain is often answered by a different server, usually with an older configuration.
+- 180 (67%) support post-quantum key exchange, and 225 (84%) support TLS 1.3. Grades: 81 A, 99 B, 2 C, 87 D.
+- The categories differ a lot: finance 46 / 50, US government 43 / 50, global top sites 35 / 47, universities 48 / 72, Chinese websites 8 / 50.
+- Support mostly depends on the platform a site sits on. Akamai, Cloudflare, CloudFront and Fastly serve 162 of the sites, and all 147 of those with TLS 1.3 enabled support it. Tencent Cloud, Wangsu and Alibaba Cloud serve 26, and 1 supports it. Of the 52 sites with no recognized platform (mostly self-hosted), 13 support it.
+- All 180 use X25519MLKEM768. Every handshake signature and all 268 certificate keys are RSA or elliptic-curve. Key exchange is migrating; signatures have not started.
+- Results depend on where you scan from. Of the 8 Chinese websites with support, 4 were served by Akamai when visited from the US. www.mi.com was served by Wangsu in the December 9 scan and had no support; this time it was served by Akamai and had it.
+- Results also depend on which hostname you scan. A trial with 50 sites on December 9 found 23 with support when scanning root domains (stanford.edu) and 36 when scanning the main sites (www.stanford.edu). This is why the tool follows redirects between X and www.X.
 
-![Support by category](docs/sample/categories.png)
+![Support by category](docs/sample/categories.en.png)
 
-The chart labels are in Chinese. Rows from top to bottom: US government, finance, tech, universities, Chinese websites. Left column: post-quantum key exchange. Right column: TLS 1.3.
+![Support by CDN and hosting platform](docs/sample/platforms.en.png)
 
-Full sample report (in Chinese): [docs/sample/report.md](docs/sample/report.md)
+Full sample report: [docs/sample/report.en.md](docs/sample/report.en.md) ([中文](docs/sample/report.md))
 
 ## Run it in 5 minutes (macOS)
 
@@ -61,7 +63,7 @@ python -m pqready doctor [SITE]
 
 - `report --lang en` writes the English version: `report.en.md`, with `.en` in the chart file names too.
 - `scan --history DIR` leaves a copy of the results in DIR, named by date. `report --history DIR` adds a trend section built from those copies.
-- `doctor` checks the environment and saves one site's raw handshake output to `doctor.txt`.
+- `doctor` checks the environment and saves one site's raw handshake output to `doctor.txt`. If the handshake fails, it tries several other ways so you can see which step is stuck.
 
 The targets file has one hostname per line:
 
@@ -74,7 +76,7 @@ github.com
 localhost:8443        # a port is allowed
 ```
 
-You can list a root domain or the www host. A root domain is often answered by a different server, so the tool first requests the home page, follows a redirect between X and www.X, and measures the host it lands on (the `scanned_host` column). If X does not resolve, or answers with neither a page nor a redirect, the tool also looks at www.X. A redirect to any other hostname (a login page, an overseas site) is not followed, and that name is only recorded in the `redirect` column. When the main site is some other subdomain (home.treasury.gov, for example), list that host directly. `targets/sites50.txt` holds the 50 sites behind the sample results.
+You can list a root domain or the www host. A root domain is often answered by a different server, so the tool first requests the home page, follows a redirect between X and www.X, and measures the host it lands on (the `scanned_host` column). If X does not resolve, or answers with neither a page nor a redirect, the tool also looks at www.X. A redirect to any other hostname (a login page, an overseas site) is not followed, and that name is only recorded in the `redirect` column. When the main site is some other subdomain (home.treasury.gov, for example), list that host directly. `targets/survey.txt` holds the 269 sites behind the sample results; `targets/sites50.txt` is the original list of 50.
 
 `results.csv` has one row per site: the host that was measured, the CDN or hosting platform if recognized and the evidence for it (DNS alias, `Server` and `Via` headers), the four checks, the negotiated key-exchange group, the handshake signature algorithm, whether the server answers a ClientHello that carries a post-quantum key, the certificate and its chain, score and grade. A non-empty `error` column means a step could not be measured, such as a handshake timeout. That check counts as unsupported and the row is worth rechecking. Unreachable sites get no score, and the reason is in the same column.
 
@@ -92,7 +94,7 @@ When a handshake does not succeed, the tool first decides whether the feature is
 - When it is unclear whether the feature is missing or the network failed, the check is "not measured": it counts as unsupported, and the reason goes into `error`.
 - If the home page visit in step 1 negotiated TLS 1.3, the site counts as supporting TLS 1.3 even when step 2 did not complete, and `error` says so.
 
-Some servers do not answer a ClientHello that carries a post-quantum key at all and only answer one with classical groups (current browsers send a post-quantum key by default). Such sites are marked in the `pq_hello` column. When the home page visit runs into this, it retries with a ClientHello that carries only classical groups.
+Some servers do not answer a ClientHello that carries a post-quantum key at all and only answer one with classical groups (current browsers send a post-quantum key by default). Such sites are marked in the `pq_hello` column. When the home page visit runs into this, it retries with a ClientHello that carries only classical groups. None of the 269 sites in the sample results was marked this way.
 
 ## Limits of the results
 

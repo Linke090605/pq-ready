@@ -88,7 +88,7 @@ class NoAnswer(ssl.SSLError):
     """TLS 握手阶段对方没有正常回应：超时，或者直接断开。和回一个 alert 明确拒绝不是一回事。"""
 
 
-def _context(small_hello: bool = False) -> ssl.SSLContext:
+def _context(small_hello: bool = False, max_tls12: bool = False) -> ssl.SSLContext:
     ctx = ssl.create_default_context()
     ctx.check_hostname = False  # 只是测量，不校验证书
     ctx.verify_mode = ssl.CERT_NONE
@@ -96,10 +96,12 @@ def _context(small_hello: bool = False) -> ssl.SSLContext:
     ctx.options |= getattr(ssl, "OP_LEGACY_SERVER_CONNECT", 0x4)
     if small_hello:
         ctx.set_ecdh_curve("prime256v1")  # ClientHello 里只留一个传统组，不带后量子密钥，一个包就能装下
+    if max_tls12:
+        ctx.maximum_version = ssl.TLSVersion.TLSv1_2  # 只给自检排查用：ClientHello 里不提 TLS 1.3
     return ctx
 
 
-def _fetch(scheme: str, host: str, port: int, path: str, timeout: float, small_hello: bool = False):
+def _fetch(scheme: str, host: str, port: int, path: str, timeout: float, small_hello: bool = False, max_tls12: bool = False):
     """发一个 GET，只读响应头。返回 (状态码, 响应头, TLS 版本, 证书链)。
 
     TCP 连不上抛普通的 OSError；TCP 连上了但 TLS 握手没成，抛 ssl.SSLError（对方没回应时是 NoAnswer）。
@@ -110,7 +112,7 @@ def _fetch(scheme: str, host: str, port: int, path: str, timeout: float, small_h
         version, chain = "", []
         if scheme == "https":
             try:
-                sock = _context(small_hello).wrap_socket(sock, server_hostname=host)
+                sock = _context(small_hello, max_tls12).wrap_socket(sock, server_hostname=host)
             except ssl.SSLEOFError as e:
                 raise NoAnswer(1, "TLS 握手没完成：对方断开了连接") from e
             except ssl.SSLError:

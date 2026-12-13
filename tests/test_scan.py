@@ -181,8 +181,9 @@ def test_no_tls13_skips_the_other_handshakes(monkeypatch):
 
 
 def test_server_that_ignores_a_hello_with_a_pq_key(monkeypatch):
-    # 实测：www.kuaishou.com 对带后量子密钥的 ClientHello 不回应（访问首页和 OpenSSL 默认握手都超时），
-    # 换成只带传统组的小 ClientHello 立刻有答复。这不是没测成，是一个发现：记在 pq_hello 里
+    # 设想的情况（269 个网站的扫描里还没遇到过）：服务器对带后量子密钥的 ClientHello 不回应
+    # （访问首页和 OpenSSL 默认握手都超时），换成只带传统组的小 ClientHello 立刻有答复。
+    # 这不是没测成，是一个发现：记在 pq_hello 里
     visit = site(tls_version="TLSv1.2", small_hello=True)
     calls = install(monkeypatch, visit, TIMEOUT, OK, make_info(days=199, key_type="RSA", bits=2048, curve=None), classic=NO_TLS13)
     row = scan.scan_one("example.com")

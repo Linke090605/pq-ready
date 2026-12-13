@@ -17,8 +17,10 @@ import pytest
 from pqready.probe import (
     PQ_CANDIDATES,
     HandshakeResult,
+    command,
     find_openssl,
     handshake,
+    handshake_raw,
     negotiated_group,
     pq_groups,
     supports_pq_kex,
@@ -174,6 +176,23 @@ def test_negotiated_group(line, group):
 def test_local_servers(port, tls13, pq):
     assert supports_tls13("localhost", port).ok is tls13
     assert supports_pq_kex("localhost", port).ok is pq
+
+
+def test_command_can_change_or_drop_the_version_flag():
+    assert command("example.com")[-1] == "-tls1_3"  # 扫描用的默认值：强制 TLS 1.3
+    assert command("example.com", 443, "X25519", "1.2")[-3:] == ["-tls1_2", "-groups", "X25519"]
+    assert not [arg for arg in command("example.com", 443, None, None) if arg.startswith("-tls")]
+
+
+@needs_servers
+def test_handshake_with_another_version_is_for_diagnosis():
+    # 8445 只有 TLS 1.2：强制 TLS 1.3 被拒，不限版本就握成 TLS 1.2
+    assert handshake_raw("localhost", 8445)[0].how == "alert 70"
+    free, raw = handshake_raw("localhost", 8445, version=None)
+    assert free.ok and re.search(r"^\s*Protocol\s*: TLSv1\.2", raw, re.M)
+    # 8443 只有 TLS 1.3：只用 TLS 1.2 去握被拒，不限版本握成 TLS 1.3
+    assert handshake_raw("localhost", 8443, version="1.2")[0].how == "alert 70"
+    assert handshake_raw("localhost", 8443, version=None)[0].group == "X25519MLKEM768"
 
 
 @needs_servers

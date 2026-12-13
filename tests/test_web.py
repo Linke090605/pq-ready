@@ -305,14 +305,15 @@ STALL = web.NoAnswer(1, "TLS 握手没完成：超时")
 
 
 def test_small_hello_is_tried_when_the_handshake_gets_no_answer(monkeypatch):
-    # 实测：www.kuaishou.com 默认握手超时，只带传统组的小 ClientHello 立刻握成
+    # 设想的情况（269 个网站的扫描里还没遇到过）：服务器读不了带后量子密钥的大 ClientHello，
+    # 默认握手得不到回应，只带传统组的小 ClientHello 才握得成
     calls = fake_fetch(monkeypatch, {
-        ("https", "www.kuaishou.com", 443): STALL,
-        ("https", "www.kuaishou.com", 443, "small"): (200, {"server": "nginx"}, "TLSv1.2", [b"der"]),
+        ("https", "www.example.com", 443): STALL,
+        ("https", "www.example.com", 443, "small"): (200, {"server": "nginx"}, "TLSv1.2", [b"der"]),
     })
-    v = web.visit("www.kuaishou.com")
-    assert calls == [("https", "www.kuaishou.com", 443), ("https", "www.kuaishou.com", 443, "small")]
-    assert (v.host, v.tls_version, v.chain, v.small_hello, v.error) == ("www.kuaishou.com", "TLSv1.2", [b"der"], True, "")
+    v = web.visit("www.example.com")
+    assert calls == [("https", "www.example.com", 443), ("https", "www.example.com", 443, "small")]
+    assert (v.host, v.tls_version, v.chain, v.small_hello, v.error) == ("www.example.com", "TLSv1.2", [b"der"], True, "")
 
 
 def test_small_hello_does_not_stick_to_the_next_host(monkeypatch):
