@@ -4,6 +4,8 @@
 
 Give it a list of websites. It checks how far each one is from post-quantum migration and produces a 0–100 score and a report with charts.
 
+Weekly results for 269 well-known websites: <https://linke090605.github.io/pq-ready/>
+
 Once a quantum computer can break RSA and elliptic curves, encrypted traffic recorded today can be decrypted ("harvest now, decrypt later"). The defense is post-quantum key exchange, which only exists in TLS 1.3. PQ-Ready checks four things:
 
 | Check                     | How                                                                                               | Points |
@@ -58,11 +60,13 @@ Linux: if the system `openssl` is 3.5 or newer (it is on Debian 13), it works as
 python -m pqready scan TARGETS_FILE -o results.csv
 python -m pqready report results.csv -o reports/
 python -m pqready report results.csv -o reports/ --lang en
+python -m pqready site results.csv -o _site
 python -m pqready doctor [SITE]
 ```
 
 - `report --lang en` writes the English version: `report.en.md`, with `.en` in the chart file names too.
 - `scan --history DIR` leaves a copy of the results in DIR, named by date. `report --history DIR` adds a trend section built from those copies.
+- `site` turns the results into one web page, `_site/index.html`, in Chinese and English. `--history DIR` adds the trend and a "since the previous scan" list. Without a results file it uses the newest file in the history folder.
 - `doctor` checks the environment and saves one site's raw handshake output to `doctor.txt`. If the handshake fails, it tries several other ways so you can see which step is stuck.
 
 The targets file has one hostname per line:
@@ -126,6 +130,23 @@ Run the first command in one terminal. It starts four local test servers (post-q
 
 The job scans from GitHub's servers in the US, so its results can differ slightly from a scan on your own computer. Only this job writes to `history/`, which keeps every point on the trend chart comparable.
 
+## Public page
+
+The results of the latest automated scan are at <https://linke090605.github.io/pq-ready/>. One dot is one website, grouped by category or by platform. The table below it can be searched, filtered and sorted, and each website opens to its handshake and certificate details.
+
+`.github/workflows/site.yml` publishes it. After a push to master and after each weekly scan, it builds one `index.html` from the newest results in `history/` and deploys it to GitHub Pages. The page is not committed to the repository. In the repository's Settings → Pages, Source has to be set to GitHub Actions.
+
+To preview it on your own computer:
+
+```bash
+python -m pqready site results.csv -o _site
+open _site/index.html
+```
+
+- The page is a single file. It loads no outside scripts, fonts or images, and building it needs only the Python standard library.
+- The IP address that was measured is not published.
+- Strings such as the Server header and the certificate issuer are chosen by the scanned server. The page shows them as plain text only, and its content security policy allows nothing but its own script and style to run.
+
 ## Responsible use
 
 It only does what a browser visit does: it requests the home page (headers only, following at most 5 redirects) and makes a few ordinary TLS handshakes per site. No vulnerability scanning, no port scanning, no internal networks, and at least 1 second between sites.
@@ -141,6 +162,8 @@ pqready/
   score.py      scoring rules
   scan.py       batch scan: rate limit, recorded failure reasons, CSV output
   report.py     Markdown report and charts
+  site.py       builds the public page
+  page/         the page's template, style and script
   doctor.py     environment self-check
 tests/          tests and the local test server script
 targets/        site lists: sample.txt (8 sites), sites50.txt (50 sites), survey.txt (269 sites, with the source and selection rule for each category)
@@ -148,6 +171,7 @@ history/        results of the weekly automated scans, one file each
 docs/latest/    report from the latest automated scan
 docs/sample/    sample report
 .github/workflows/weekly-scan.yml   the weekly automated scan
+.github/workflows/site.yml          publishes the public page
 ```
 
 ## About

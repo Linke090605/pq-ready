@@ -1,0 +1,65 @@
+# 把公开网页发布到 GitHub Pages：https://linke090605.github.io/pq-ready/
+#
+# 什么时候跑：
+#   - 往 master 推送之后（改了网页的代码，推上去就更新）
+#   - "Weekly scan" 跑完之后（每周一有了新的扫描结果，网页跟着更新）
+#   - 在 GitHub 网页的 Actions 页面手动点 "Run workflow"
+#
+# 网页是现做的：用 history/ 里最新的一份扫描结果生成 _site/index.html，直接发布，不提交回仓库。
+# history/ 里还没有结果时，发布的是一张“还没有扫描结果”的占位页面。
+# 生成网页只用 Python 标准库，所以这里不用装任何包。
+#
+# 第一次用之前，要在仓库的 Settings → Pages → Build and deployment → Source 里选 "GitHub Actions"。
+#
+# 为什么不让每周扫描的任务把网页提交回仓库、再让 GitHub Pages 从分支发布：
+# GitHub 的文档写明，工作流用自带的 GITHUB_TOKEN 推送的提交不会触发 Pages 重新发布。
+
+name: Deploy site
+
+on:
+  push:
+    branches: [master]
+  workflow_run:
+    workflows: ["Weekly scan"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write     # 发布到 GitHub Pages
+  id-token: write  # GitHub Pages 用它确认这次发布来自这个仓库
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # 扫描失败的那一周不重新发布，网页留着上一次的
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: master  # 取 master 上最新的提交：扫描任务刚提交的结果也在里面
+
+      - name: Build the page
+        run: python3 -m pqready site --history history/ -o _site
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

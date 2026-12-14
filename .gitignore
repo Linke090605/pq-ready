@@ -21,3 +21,6 @@ pytest-of-*/
 
 # 自检命令的输出
 doctor*.txt
+
+# site 命令生成的网页（发布时由 GitHub Actions 现做，不提交）
+_site/

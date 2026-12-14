@@ -4,6 +4,8 @@
 
 输入一批网站域名，检测每个网站离后量子迁移还差多远，给出 100 分制评分和一份带图的报告。
 
+269 个知名网站每周的检测结果：<https://linke090605.github.io/pq-ready/>
+
 量子计算机一旦能破解 RSA 和椭圆曲线，今天被录下来的加密流量就能被解开（“先存后解”）。防这个要靠后量子密钥交换，而它只能在 TLS 1.3 上用。PQ-Ready 检测四件事：
 
 | 检测项     | 怎么测                                           | 分值  |
@@ -58,11 +60,13 @@ Linux：系统自带的 `openssl` 是 3.5 以上就能直接用（Debian 13 是�
 python -m pqready scan 清单文件 -o results.csv
 python -m pqready report results.csv -o reports/
 python -m pqready report results.csv -o reports/ --lang en
+python -m pqready site results.csv -o _site
 python -m pqready doctor [网站]
 ```
 
 - `report` 加 `--lang en` 出英文版：`report.en.md`，图的文件名也多一个 `.en`。
 - `scan` 加 `--history 目录`，扫完会在里面留一份按日期命名的结果；`report` 加同一个 `--history 目录`，报告里就多一节趋势。
+- `site` 把结果做成一个网页 `_site/index.html`，中英文可以切换。加 `--history 目录` 多出趋势和“和上一次扫描相比”；不给结果文件时，用历史目录里最新的一份。
 - `doctor` 做环境自检，并把一个网站的握手原始输出存成 `doctor.txt`。握手不成的网站会多换几种方式各试一次，方便看卡在哪一步。
 
 清单文件一行一个主机名：
@@ -126,6 +130,23 @@ python -m pytest -q
 
 这个任务从 GitHub 的服务器（美国）发起扫描，和在自己电脑上扫的结果可能略有不同。`history/` 只让它来写，趋势图里每个点的条件才一样。
 
+## 公开网页
+
+最新一次自动扫描的结果在 <https://linke090605.github.io/pq-ready/>。一个点是一个网站，可以按类别或按平台分组；下面的表格可以搜索、筛选、排序，点一个网站能看到它的握手和证书细节。
+
+`.github/workflows/site.yml` 负责发布：往 master 推送之后、每周扫描跑完之后，它用 `history/` 里最新的结果现做一个 `index.html`，发到 GitHub Pages。网页不提交回仓库。仓库的 Settings → Pages 里，Source 要选 GitHub Actions。
+
+在自己电脑上预览：
+
+```bash
+python -m pqready site results.csv -o _site
+open _site/index.html
+```
+
+- 网页只有这一个文件，不引用外部的脚本、字体或图片；生成它只用 Python 标准库。
+- 连的是哪个 IP 不放进网页。
+- Server 响应头、证书签发者这类字符串是对方服务器说了算的。网页里一律当纯文字显示，并且用内容安全策略只放行自带的那一份脚本和样式。
+
 ## 负责任使用
 
 只做和浏览器访问一样的事：每个网站请求首页（只读响应头，跳转最多跟 5 次），做几次普通的 TLS 握手。不做漏洞扫描或端口扫描，不扫内网，每个网站之间至少间隔 1 秒。
@@ -141,6 +162,8 @@ pqready/
   score.py      评分规则
   scan.py       批量扫描：限速、失败记录原因、写 CSV
   report.py     Markdown 报告和图
+  site.py       生成公开网页
+  page/         网页的模板、样式、脚本
   doctor.py     环境自检
 tests/          测试和本地测试服务器脚本
 targets/        域名清单：sample.txt（8 个）、sites50.txt（50 个）、survey.txt（269 个，每一类都写了来源和选法）
@@ -148,6 +171,7 @@ history/        每周自动扫描的结果，一次一个文件
 docs/latest/    最新一次自动扫描的报告
 docs/sample/    示例报告
 .github/workflows/weekly-scan.yml   每周自动扫描
+.github/workflows/site.yml          发布公开网页
 ```
 
 ## 关于
