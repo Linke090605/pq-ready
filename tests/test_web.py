@@ -168,7 +168,7 @@ def fake_fetch(monkeypatch, answers):
         answer = answers[key]
         if isinstance(answer, Exception):
             raise answer
-        return answer
+        return answer if isinstance(answer, web.Page) else web.Page(*answer)  # (状态码, 响应头, TLS 版本, 证书链)
 
     monkeypatch.setattr(web, "_fetch", fetch)
     monkeypatch.setattr(web, "_cname", lambda host: f"{host}.edgekey.net")
@@ -391,6 +391,122 @@ def test_real_server_that_ignores_big_hellos(tls):
     assert sizes[0] > 700 >= sizes[1]  # 第一次是带后量子密钥的大 ClientHello，第二次换成了小的
     assert (v.small_hello, v.status, v.headers.get("server")) == (True, 200, "old-box")
     assert v.chain and v.tls_version in ("TLSv1.2", "TLSv1.3")
+
+
+# ---------- 一个域名有好几个地址 ----------
+
+def silent_port():
+    """起一个连得上、但从不回 TLS 的端口。返回 (端口, 关掉它的函数)。"""
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen()
+    return srv.getsockname()[1], srv.close
+
+
+def as_addresses(monkeypatch, *ports):
+    """让域名“解析”成本机的这几个端口，一个端口当作一个地址。"""
+    monkeypatch.setattr(web, "_addresses", lambda host, port: [(socket.AF_INET, ("127.0.0.1", p)) for p in ports])
+
+
+def test_an_address_that_never_answers_is_skipped(serve, monkeypatch):
+    # 域名有两个地址：排在前面的连得上、但从不回 TLS，后面那个是正常的服务器。
+    # 起因是 www.kuaishou.com：它有 4 个地址，同一个 ClientHello 有时握得上，有时连上了却等不到回应
+    good, hits = serve({"/": (200, {"X-Node": "good"})})
+    dead, close = silent_port()
+    as_addresses(monkeypatch, dead, good)
+    try:
+        v = web.visit("localhost", good, timeout=1.5)
+    finally:
+        close()
+    assert (v.status, v.headers["x-node"], v.error, v.small_hello) == (200, "good", "", False)
+    assert v.address == "127.0.0.1" and v.skipped == ["127.0.0.1"] and len(v.chain) == 1
+    assert hits == ["/"]
+
+
+def test_every_address_silent_is_still_no_answer(monkeypatch):
+    first, close_first = silent_port()
+    second, close_second = silent_port()
+    as_addresses(monkeypatch, first, second)
+    try:
+        v = web.visit("localhost", first, timeout=1)
+    finally:
+        close_first()
+        close_second()
+    assert not v.unreachable and v.error == "TLS 握手没完成：超时" and v.address == "" and v.chain == []
+
+
+def fake_fetch_at(monkeypatch, answers):
+    """answers 按地址给出 _fetch_at 的结果：一个 Page，或者要抛的异常。返回试过的地址列表。"""
+    tried = []
+
+    def fetch_at(scheme, host, port, path, timeout, family, sockaddr, small_hello=False, max_tls12=False):
+        tried.append(sockaddr[0])
+        answer = answers[sockaddr[0]]
+        if isinstance(answer, Exception):
+            raise answer
+        return web.Page(200, {}, "TLSv1.3", [b"der"], sockaddr[0])
+
+    monkeypatch.setattr(web, "_fetch_at", fetch_at)
+    monkeypatch.setattr(web, "_addresses", lambda host, port: [(socket.AF_INET, (address, port)) for address in answers])
+    return tried
+
+
+def test_fetch_skips_silent_addresses_and_remembers_them(monkeypatch):
+    tried = fake_fetch_at(monkeypatch, {"192.0.2.1": STALL, "192.0.2.2": STALL, "192.0.2.3": True, "192.0.2.4": True})
+    page = web._fetch("https", "multi.example", 443, "/", 10.0)
+    assert tried == ["192.0.2.1", "192.0.2.2", "192.0.2.3"]
+    assert (page.address, page.skipped) == ("192.0.2.3", ("192.0.2.1", "192.0.2.2"))
+
+
+def test_fetch_gives_up_after_four_silent_addresses(monkeypatch):
+    tried = fake_fetch_at(monkeypatch, {f"192.0.2.{n}": STALL for n in range(1, 7)})
+    with pytest.raises(web.NoAnswer):
+        web._fetch("https", "multi.example", 443, "/", 10.0)
+    assert tried == ["192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4"]
+
+
+def test_fetch_reaches_the_fourth_address(monkeypatch):
+    tried = fake_fetch_at(monkeypatch, {"192.0.2.1": STALL, "192.0.2.2": STALL, "192.0.2.3": STALL, "192.0.2.4": True})
+    page = web._fetch("https", "multi.example", 443, "/", 10.0)
+    assert len(tried) == 4 and (page.address, page.skipped) == ("192.0.2.4", ("192.0.2.1", "192.0.2.2", "192.0.2.3"))
+
+
+def test_fetch_moves_past_an_address_it_cannot_connect_to(monkeypatch):
+    # TCP 就连不上的地址（比如这台电脑没有 IPv6）：换下一个，不算“握手没回应”
+    tried = fake_fetch_at(monkeypatch, {"2001:db8::1": OSError(65, "No route to host"), "192.0.2.2": True})
+    page = web._fetch("https", "multi.example", 443, "/", 10.0)
+    assert tried == ["2001:db8::1", "192.0.2.2"] and (page.address, page.skipped) == ("192.0.2.2", ())
+
+
+def test_fetch_does_not_change_address_after_an_alert(monkeypatch):
+    # 回了 alert 是明确的拒绝，不是没回应：不用再试别的地址
+    tried = fake_fetch_at(monkeypatch, {"192.0.2.1": ssl.SSLError(1, "[SSL: TLSV1_ALERT_PROTOCOL_VERSION] alert"), "192.0.2.2": True})
+    with pytest.raises(ssl.SSLError) as e:
+        web._fetch("https", "multi.example", 443, "/", 10.0)
+    assert not isinstance(e.value, web.NoAnswer) and tried == ["192.0.2.1"]
+
+
+@pytest.mark.parametrize(
+    "answers, error",
+    [
+        ({"192.0.2.1": ConnectionRefusedError(61, "Connection refused"), "192.0.2.2": TimeoutError("timed out")}, TimeoutError),
+        ({"192.0.2.1": STALL, "192.0.2.2": ConnectionRefusedError(61, "Connection refused")}, web.NoAnswer),
+    ],
+    ids=["都连不上：报最后一个错", "有一个握手没回应：报没回应"],
+)
+def test_fetch_error_when_no_address_works(monkeypatch, answers, error):
+    fake_fetch_at(monkeypatch, answers)
+    with pytest.raises(error):
+        web._fetch("https", "multi.example", 443, "/", 10.0)
+
+
+def test_addresses_are_unique_and_keep_their_order(monkeypatch):
+    v4 = lambda ip: (socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, 443))
+    v6 = (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("2001:db8::1", 443, 0, 0))
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [v4("192.0.2.2"), v6, v4("192.0.2.1"), v4("192.0.2.2")])
+    assert web._addresses("multi.example", 443) == [
+        (socket.AF_INET, ("192.0.2.2", 443)), (socket.AF_INET6, ("2001:db8::1", 443, 0, 0)), (socket.AF_INET, ("192.0.2.1", 443)),
+    ]
 
 
 def test_context_connects_to_old_servers_and_can_send_a_small_hello():

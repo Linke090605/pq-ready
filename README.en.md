@@ -78,7 +78,7 @@ localhost:8443        # a port is allowed
 
 You can list a root domain or the www host. A root domain is often answered by a different server, so the tool first requests the home page, follows a redirect between X and www.X, and measures the host it lands on (the `scanned_host` column). If X does not resolve, or answers with neither a page nor a redirect, the tool also looks at www.X. A redirect to any other hostname (a login page, an overseas site) is not followed, and that name is only recorded in the `redirect` column. When the main site is some other subdomain (home.treasury.gov, for example), list that host directly. `targets/survey.txt` holds the 269 sites behind the sample results; `targets/sites50.txt` is the original list of 50.
 
-`results.csv` has one row per site: the host that was measured, the CDN or hosting platform if recognized and the evidence for it (DNS alias, `Server` and `Via` headers), the four checks, the negotiated key-exchange group, the handshake signature algorithm, whether the server answers a ClientHello that carries a post-quantum key, the certificate and its chain, score and grade. A non-empty `error` column means a step could not be measured, such as a handshake timeout. That check counts as unsupported and the row is worth rechecking. Unreachable sites get no score, and the reason is in the same column.
+`results.csv` has one row per site: the host and IP address that were measured (`ip`; addresses skipped because they did not answer the handshake are in `ip_skipped`), the CDN or hosting platform if recognized and the evidence for it (DNS alias, `Server` and `Via` headers), the four checks, the negotiated key-exchange group, the handshake signature algorithm, whether the server answers a ClientHello that carries a post-quantum key, the certificate and its chain, score and grade. A non-empty `error` column means a step could not be measured, such as a handshake timeout. That check counts as unsupported and the row is worth rechecking. Unreachable sites get no score, and the reason is in the same column.
 
 ## How it measures
 
@@ -87,6 +87,8 @@ Each site gets three steps, all things a browser normally does, with at least 1 
 1. Request the home page and read only the response headers. Follow redirects between X and www.X to the host visitors end up on. The same connection gives the certificate chain and protocol version, and the DNS name and headers are used to recognize a CDN. A site that cannot be reached is tried once more after a few seconds.
 2. Handshake with `openssl s_client -tls1_3`. The ClientHello carries both a post-quantum and a classical key share, like a current browser. Success means TLS 1.3 is supported, and the negotiated group and handshake signature algorithm are recorded.
 3. Handshake again offering only post-quantum hybrid groups (X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024). Success means the server supports at least one of them.
+
+A domain often has several IP addresses, with different servers behind them. In step 1, if an address accepts the connection but does not answer the TLS handshake in time, the tool moves on to the next address and gives up after 4 such addresses. Steps 2 and 3 connect to the address that answered in step 1, so one row always describes one server.
 
 When a handshake does not succeed, the tool first decides whether the feature is unsupported or simply could not be measured:
 
@@ -101,6 +103,7 @@ Some servers do not answer a ClientHello that carries a post-quantum key at all 
 - It follows redirects only between X and www.X (stanford.edu to www.stanford.edu), never to another subdomain or another domain.
 - For a site behind a CDN it measures the CDN edge, not necessarily the site's own servers. CDNs are recognized first from the name DNS finally points to and then from response headers, and an unrecognized CDN does not mean there is none.
 - Results depend on when and where you scan: many sites route visitors to different edges by location.
+- When a domain has several addresses, one scan measures only one of them (the `ip` column). Servers at the other addresses may be configured differently.
 - It only recognizes the three hybrid groups listed above.
 - Post-quantum key exchange is not the same as being post-quantum secure: certificates and handshake signatures still use classical algorithms.
 

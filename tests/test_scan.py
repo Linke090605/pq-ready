@@ -40,8 +40,11 @@ def site(host="example.com", **kw):
     return Visit(host=host, **base)
 
 
-def install(monkeypatch, visit, tls13, pq, info=None, *, classic=None):
-    """换上假的检测函数，返回调用记录。visit、tls13、pq、classic 可以是一个结果，也可以是依次返回的列表。"""
+def install(monkeypatch, visit, tls13, pq, info=None, *, classic=None, addresses=None):
+    """换上假的检测函数，返回调用记录。visit、tls13、pq、classic 可以是一个结果，也可以是依次返回的列表。
+
+    addresses 给一个列表，就把每次握手被要求连的地址记进去（没指定地址记 None）。
+    """
     calls = []
     visits = list(visit) if isinstance(visit, list) else None
     monkeypatch.setattr(scan, "RETRY_WAIT", 0)
@@ -49,8 +52,10 @@ def install(monkeypatch, visit, tls13, pq, info=None, *, classic=None):
     def answers(name, value):
         queue = list(value) if isinstance(value, list) else None
 
-        def check(host, port=443):
+        def check(host, port=443, address=None):
             calls.append((name, host, port))
+            if addresses is not None:
+                addresses.append(address)
             return queue.pop(0) if queue is not None else value
 
         return check
@@ -100,7 +105,8 @@ def test_pq_site(monkeypatch):
     assert steps(calls) == ["visit", "tls13", "pq"]
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", row.pop("scanned_at"))
     assert row == {
-        "host": "example.com", "category": "", "scanned_host": "example.com", "redirect": "", "http_status": 200,
+        "host": "example.com", "category": "", "scanned_host": "example.com", "ip": "", "ip_skipped": "",
+        "redirect": "", "http_status": 200,
         "cdn": "Cloudflare", "cname": "", "server": "cloudflare", "via": "",
         "tls13": True, "tls_version": "TLSv1.3", "pq_kex": True, "pq_group": "X25519MLKEM768",
         "default_group": "X25519MLKEM768", "sig_alg": "ecdsa_secp256r1_sha256", "pq_hello": "",
@@ -125,6 +131,27 @@ def test_cdn_evidence_is_recorded(monkeypatch):
     row = scan.scan_one("example.edu")
     assert (row["cdn"], row["cname"], row["server"]) == ("Akamai", "e1234.dscb.akamaiedge.net", "nginx")
     assert row["via"].startswith("1.1 vvv") and len(row["via"]) == 80
+
+
+def test_every_handshake_goes_to_the_address_the_visit_used(monkeypatch):
+    # 一个域名常有好几个地址：访问首页时握上手的是哪个，后面的握手就都连哪个，测的始终是同一台服务器。
+    # 默认握手通、只给后量子组超时两次、对照握手仍然通：一共四次握手，都连同一个地址
+    addresses = []
+    visit = site("multi.example", address="192.0.2.3", skipped=["192.0.2.1", "192.0.2.2"])
+    calls = install(monkeypatch, visit, CLASSIC_OK, TIMEOUT, make_info(), addresses=addresses)
+    row = scan.scan_one("multi.example")
+    assert steps(calls) == ["visit", "tls13", "pq", "pq", "tls13"]
+    assert addresses == ["192.0.2.3"] * 4
+    assert (row["ip"], row["ip_skipped"], row["error"]) == ("192.0.2.3", "192.0.2.1 192.0.2.2", "")
+    assert "跳过了 2 个握手没回应的地址" in scan._summary(row)
+
+
+def test_without_an_address_the_handshakes_use_the_name(monkeypatch):
+    addresses = []
+    install(monkeypatch, site(), OK, OK, make_info(), addresses=addresses)
+    row = scan.scan_one("example.com")
+    assert addresses == [None, None] and (row["ip"], row["ip_skipped"]) == ("", "")
+    assert "跳过" not in scan._summary(row)
 
 
 def test_port_is_kept(monkeypatch):

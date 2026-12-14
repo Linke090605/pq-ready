@@ -184,6 +184,40 @@ def test_command_can_change_or_drop_the_version_flag():
     assert not [arg for arg in command("example.com", 443, None, None) if arg.startswith("-tls")]
 
 
+def test_command_can_connect_to_one_address_and_keep_the_name():
+    # 指定地址：连的是那个 IP，握手时报的域名（SNI）还是原来的
+    v4 = command("www.example.com", 443, None, "1.3", "192.0.2.7")
+    assert v4[v4.index("-connect") + 1] == "192.0.2.7:443" and v4[v4.index("-servername") + 1] == "www.example.com"
+    v6 = command("www.example.com", 8443, address="2001:db8::7")
+    assert v6[v6.index("-connect") + 1] == "[2001:db8::7]:8443"  # IPv6 地址加方括号
+    plain = command("www.example.com")
+    assert plain[plain.index("-connect") + 1] == "www.example.com:443"
+
+
+def _loopback(port):
+    """本机测试服务器在哪个回环地址上能连：一般是 127.0.0.1，个别系统只在 ::1 上。"""
+    for address in ("127.0.0.1", "::1"):
+        try:
+            with socket.create_connection((address, port), timeout=1):
+                return address
+        except OSError:
+            pass
+    raise AssertionError(f"本机 {port} 端口连不上")
+
+
+@needs_servers
+def test_handshake_with_an_address():
+    # 用一个解析不了的名字、指定连本机：握手照样成，说明连的是给的地址，名字只用在握手里
+    here = _loopback(8443)
+    target = f"[{here}]" if ":" in here else here
+    result, raw = handshake_raw("pq-ready.invalid", 8443, address=here)
+    assert result.ok and result.group == "X25519MLKEM768"
+    assert f"-connect {target}:8443 -servername pq-ready.invalid" in raw
+    assert handshake("pq-ready.invalid", 8445, address=here).how == "alert 70"
+    assert supports_pq_kex("pq-ready.invalid", 8446, address=here).group == "SecP256r1MLKEM768"
+    assert not handshake("pq-ready.invalid", 8443, timeout=5).ok  # 不给地址：名字解析不了，连不上
+
+
 @needs_servers
 def test_handshake_with_another_version_is_for_diagnosis():
     # 8445 只有 TLS 1.2：强制 TLS 1.3 被拒，不限版本就握成 TLS 1.2

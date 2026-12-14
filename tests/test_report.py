@@ -146,6 +146,7 @@ DETAILED = [
     site("late.example", "", group="X25519"),  # 支持后量子，但默认握手选了传统组
     site("old.example", "", tls13=False, pq=False, pq_hello="stalled", days=199),
 ]
+DETAILED[4]["ip_skipped"] = "192.0.2.1 192.0.2.2"  # c1.example：前两个地址握手没回应，测的是第三个
 
 
 def test_platform_section(tmp_path):
@@ -185,6 +186,7 @@ def test_handshake_and_certificate_sections(tmp_path):
     assert "没有一个用后量子签名" in md
     assert "**不兼容**：1 个网站对带后量子密钥的 ClientHello 不回应，只带传统组的才有回应：old.example。" in md
     assert "只带传统组的才有回应的网站（1 个）：old.example。" in md
+    assert "有地址握手没回应的网站（1 个）：c1.example。" in md
     # 证书有效期分组：30 天 1 张，90 天 7 张，199 天 3 张，365 和 397 天各 1 张
     for line in ("| ≤ 47 | 1 |", "| 48–100 | 7 |", "| 101–200 | 3 |", "| 201–398 | 2 |", "| > 398 | 0 |", "| EC 256 | 12 |", "| RSA 2048 | 1 |"):
         assert line in md, line
@@ -213,6 +215,7 @@ def test_english_report(tmp_path):
     assert "| Akamai | 4 | 3 / 4 | 3 / 4 |" in md and "| Other platforms | 1 | 1 / 1 | 1 / 1 |" in md and "| Not recognized | 3 |" in md
     assert "| X25519MLKEM768 | post-quantum hybrid | 7 |" in md
     assert "No site uses a post-quantum signature." in md
+    assert "Sites with an address that did not answer the handshake (1): c1.example." in md
     assert "| a1.example | Tech | 95 | A | ✓ | ✓ | EC 256 | 90 days | Akamai |" in md
     # 结果文件里的 error 是中文，英文报告里换成英文
     assert "c.example: post-quantum handshake: timed out (10 s)" in md

@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 from . import cert, probe, score, web
 
 COLUMNS = [
-    "host", "category", "scanned_host", "redirect", "http_status", "cdn", "cname", "server", "via",
+    "host", "category", "scanned_host", "ip", "ip_skipped", "redirect", "http_status", "cdn", "cname", "server", "via",
     "tls13", "tls_version", "pq_kex", "pq_group", "default_group", "sig_alg", "pq_hello",
     "key_type", "key_bits", "curve", "cert_lifetime_days", "days_left", "issuer", "chain",
     "score", "grade", "tls13_how", "pq_how", "error", "scanned_at",
@@ -57,6 +57,7 @@ def scan_one(host: str, port: int = 443) -> dict:
     """检测一个域名，返回一行结果（dict，键是 COLUMNS；category 由 scan_file 填）。
 
     先像浏览器一样访问一次，找到访问者最后落在的主机（scanned_host），后面测的都是它。
+    一个域名常有好几个地址：访问首页时握上手的是哪个（ip），后面的握手就都连哪个，测的始终是同一台服务器。
     - 连不上：只填 host 和 error，不打分
     - 能确定服务器不支持：算“不支持”，不算出错。能确定的情况有：
         服务器回了 TLS alert；访问首页时 TLS 1.3 也在候选里，服务器却选了旧版本；
@@ -82,6 +83,9 @@ def scan_one(host: str, port: int = 443) -> dict:
     name, _, number = v.host.partition(":")
     port = int(number or 443)
     row["scanned_host"] = v.host
+    row["ip"] = v.address
+    row["ip_skipped"] = " ".join(v.skipped)  # 排在前面、握手没回应而被跳过的地址
+    at = {"address": v.address} if v.address else {}  # 后面的握手都连同一个地址
     row["http_status"] = v.status  # 0：TLS 连上了，但没等到 HTTP 回应
     row["cdn"] = web.detect_cdn(v.headers, v.cname)
     # 认 CDN 的依据也记下来：DNS 别名最终指向的名字（没有别名就空着）、Server 和 Via 响应头
@@ -100,12 +104,12 @@ def scan_one(host: str, port: int = 443) -> dict:
         errors.append(f"证书：{v.error}")
 
     # 2. TLS 1.3：先用默认的 ClientHello（带后量子和传统两种 key share，和新版浏览器一样）
-    tls13 = probe.supports_tls13(name, port)
+    tls13 = probe.supports_tls13(name, port, **at)
     default_group = tls13.group
     stalled = False
     if not tls13.ok and tls13.failure != "alert":
         # 没等到明确的答复。换成只带传统组的小 ClientHello 再试
-        classic = probe.supports_tls13_classic(name, port)
+        classic = probe.supports_tls13_classic(name, port, **at)
         answered = classic.ok or classic.failure == "alert"
         # 带后量子密钥的大 ClientHello 没人理，小的却有答复（第 1 步访问首页时也是这样），问题就出在后量子那部分
         big_hello_worked = bool(v.tls_version) and not v.small_hello
@@ -123,9 +127,9 @@ def scan_one(host: str, port: int = 443) -> dict:
     pq = None
     refused = False  # 没有回 alert，但能确定是不支持
     if has_tls13:
-        pq = probe.supports_pq_kex(name, port)
+        pq = probe.supports_pq_kex(name, port, **at)
         if not pq.ok and pq.failure in ("timeout", "reset", "other"):
-            pq = probe.supports_pq_kex(name, port)  # 可能只是网络抖动：再试一次
+            pq = probe.supports_pq_kex(name, port, **at)  # 可能只是网络抖动：再试一次
         if not pq.ok and pq.failure != "alert":
             if stalled:
                 refused = True  # 这台服务器本来就处理不了带后量子密钥的 ClientHello
@@ -133,7 +137,7 @@ def scan_one(host: str, port: int = 443) -> dict:
                 refused = True  # 刚握手成功，只换了密钥交换组，对方就关连接
             elif tls13.ok and pq.failure in ("timeout", "reset"):
                 # 对照：默认握手现在还通，说明不是网络问题，是对方不接受只有后量子组的握手
-                refused = probe.supports_tls13(name, port).ok
+                refused = probe.supports_tls13(name, port, **at).ok
 
     tls13_clear = has_tls13 or tls13.failure == "alert" or chose_older
     pq_clear = pq is None or pq.ok or pq.failure == "alert" or refused
@@ -185,6 +189,8 @@ def _summary(row: dict) -> str:
     notes = [row["error"]] if row["error"] else []
     if row["pq_hello"]:
         notes.append("带后量子密钥的 ClientHello 得不到回应")
+    if row["ip_skipped"]:
+        notes.append(f"跳过了 {len(row['ip_skipped'].split())} 个握手没回应的地址")
     return f"{text}  （{'；'.join(notes)}）" if notes else text
 
 

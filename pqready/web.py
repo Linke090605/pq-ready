@@ -27,8 +27,22 @@ class Visit:
     redirect: str = ""  # 首页还想把人带去的另一个主机名（不是 X 和 www.X 的关系，没跟过去）
     status: int = 0  # 最后一跳的 HTTP 状态码；0 是 TLS 连上了但没等到 HTTP 回应
     small_hello: bool = False  # 默认的 ClientHello 得不到回应，换成只带传统组的小 ClientHello 才握上手
+    address: str = ""  # 这次握手实际连的那个 IP 地址（一个域名常有好几个）
+    skipped: list[str] = field(default_factory=list)  # 排在它前面、握手没回应而被跳过的地址
     error: str = ""  # 没拿到证书时的原因
     unreachable: bool = False  # 443 端口根本连不上
+
+
+@dataclass
+class Page:
+    """一次请求的结果。"""
+
+    status: int  # HTTP 状态码；0 是 TLS 连上了但没等到 HTTP 回应
+    headers: dict[str, str]  # 响应头，键都是小写
+    version: str = ""  # TLS 版本，http 时是空的
+    chain: list[bytes] = field(default_factory=list)  # 证书链（DER）
+    address: str = ""  # 实际连的 IP 地址
+    skipped: tuple[str, ...] = ()  # 排在前面、握手没回应而被跳过的地址
 
 
 def why(e: Exception) -> str:
@@ -101,14 +115,28 @@ def _context(small_hello: bool = False, max_tls12: bool = False) -> ssl.SSLConte
     return ctx
 
 
-def _fetch(scheme: str, host: str, port: int, path: str, timeout: float, small_hello: bool = False, max_tls12: bool = False):
-    """发一个 GET，只读响应头。返回 (状态码, 响应头, TLS 版本, 证书链)。
+MAX_STALLED = 4  # 一个域名有这么多个地址握手都没回应，就不再试了（每个都要等到超时）
+
+
+def _addresses(host: str, port: int) -> list[tuple]:
+    """这个域名的全部地址，按系统给的顺序，去掉重复的。每一项是 (地址族, 连接用的地址)。"""
+    found: dict[tuple, int] = {}
+    for family, _, _, _, sockaddr in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM):
+        found.setdefault(sockaddr, family)
+    return [(family, sockaddr) for sockaddr, family in found.items()]
+
+
+def _fetch_at(scheme: str, host: str, port: int, path: str, timeout: float, family: int, sockaddr: tuple,
+              small_hello: bool = False, max_tls12: bool = False) -> Page:
+    """连指定的那个地址，发一个 GET，只读响应头。
 
     TCP 连不上抛普通的 OSError；TCP 连上了但 TLS 握手没成，抛 ssl.SSLError（对方没回应时是 NoAnswer）。
     TLS 连上了但没等到 HTTP 回应，状态码是 0。
     """
-    sock = socket.create_connection((host, port), timeout=timeout)
+    sock = socket.socket(family, socket.SOCK_STREAM)
     try:
+        sock.settimeout(timeout)
+        sock.connect(sockaddr)
         version, chain = "", []
         if scheme == "https":
             try:
@@ -132,13 +160,43 @@ def _fetch(scheme: str, host: str, port: int, path: str, timeout: float, small_h
             for key, value in resp.getheaders():
                 key = key.lower()
                 headers[key] = f"{headers[key]}, {value}" if key in headers else value
-            return resp.status, headers, version, chain
+            return Page(resp.status, headers, version, chain, sockaddr[0])
         except (OSError, http.client.HTTPException):
             if scheme != "https":
                 raise
-            return 0, {}, version, chain  # TLS 连上了但没等到 HTTP 回应：证书照样能用
+            return Page(0, {}, version, chain, sockaddr[0])  # TLS 连上了但没等到 HTTP 回应：证书照样能用
     finally:
         sock.close()
+
+
+def _fetch(scheme: str, host: str, port: int, path: str, timeout: float, small_hello: bool = False, max_tls12: bool = False) -> Page:
+    """发一个 GET，只读响应头。一个域名有好几个地址时按顺序试，返回第一个连得上、握得上手的。
+
+    - 某个地址 TCP 就连不上：换下一个（系统自带的连接函数也是这么做的）。
+    - 某个地址 TCP 连上了但 TLS 握手没回应：也换下一个，并记在 skipped 里。
+      实测 www.kuaishou.com：域名有 4 个地址，同一个 ClientHello 有时握得上，有时连上了却等不到回应。
+    - 对方回了 alert 明确拒绝：直接抛 ssl.SSLError，不换地址。
+    全部地址都不行：有握手没回应的就抛 NoAnswer，否则抛最后一个连接错误。
+    """
+    skipped: list[str] = []
+    no_answer: NoAnswer | None = None
+    last: OSError | None = None
+    for family, sockaddr in _addresses(host, port):
+        try:
+            page = _fetch_at(scheme, host, port, path, timeout, family, sockaddr, small_hello, max_tls12)
+        except NoAnswer as e:
+            no_answer = no_answer or e
+            skipped.append(sockaddr[0])
+            if len(skipped) >= MAX_STALLED:
+                break
+        except ssl.SSLError:
+            raise
+        except OSError as e:
+            last = e
+        else:
+            page.skipped = tuple(skipped)
+            return page
+    raise no_answer or last or OSError(f"{host} 没有可用的地址")
 
 
 def _cname(host: str) -> str:
@@ -155,7 +213,7 @@ def visit(host: str, port: int = 443, timeout: float = 10.0) -> Visit:
     - X 跳到 www.X（或者反过来）：跟过去。跳去别的主机名：不跟，记在 redirect 里。
     - X 解析不了，或者 X 既不给页面也不跳转（没有 HTTP 回应、4xx、5xx）：看一眼 www.X。
       www.X 能正常给出页面，主站就是它；它也不行、或者只是跳回 X，就还是 X。
-    - 握手时对方不回应：换成只带传统组的小 ClientHello 再试一次（small_hello）。
+    - 握手时对方不回应：先换这个域名的其他地址（见 _fetch），都不行再换成只带传统组的小 ClientHello 试一次（small_hello）。
     """
     host = host.lower()
     bare = port == 443 and _is_bare(host)  # 清单里写的是不带 www 的域名
@@ -173,7 +231,7 @@ def visit(host: str, port: int = 443, timeout: float = 10.0) -> Visit:
             break
         seen.add((scheme, h, p, path, small))
         try:
-            status, headers, version, chain = _fetch(scheme, h, p, path, timeout, small)
+            page = _fetch(scheme, h, p, path, timeout, small)
         except (OSError, http.client.HTTPException) as e:
             if isinstance(e, NoAnswer) and not small:
                 small = True  # 对方不回应：可能是处理不了带后量子密钥的大 ClientHello，换小的重试这一跳
@@ -190,6 +248,7 @@ def visit(host: str, port: int = 443, timeout: float = 10.0) -> Visit:
                 continue
             break
 
+        status, headers = page.status, page.headers
         location = headers.get("location") if status in REDIRECTS else None
         nxt = nxt_port = None
         if location:
@@ -210,7 +269,8 @@ def visit(host: str, port: int = 443, timeout: float = 10.0) -> Visit:
                 break
             probing = None
         if scheme == "https":
-            result = Visit(host=_name(h, p), tls_version=version, chain=chain, headers=headers, status=status, small_hello=small)
+            result = Visit(host=_name(h, p), tls_version=page.version, chain=page.chain, headers=headers, status=status,
+                           small_hello=small, address=page.address, skipped=list(page.skipped))
 
         if nxt is None:
             if no_page and bare and scheme == "https" and h == host and not tried_www:

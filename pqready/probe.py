@@ -92,9 +92,15 @@ def find_openssl() -> str:
     return path
 
 
-def command(host: str, port: int = 443, groups: str | None = None, version: str | None = "1.3") -> list[str]:
-    """拼出一次握手要运行的命令。version 是 "1.3"、"1.2"，或者 None（不限版本，让双方自己商量）。"""
-    cmd = [find_openssl(), "s_client", "-connect", f"{host}:{port}", "-servername", host]
+def command(host: str, port: int = 443, groups: str | None = None, version: str | None = "1.3", address: str | None = None) -> list[str]:
+    """拼出一次握手要运行的命令。version 是 "1.3"、"1.2"，或者 None（不限版本，让双方自己商量）。
+
+    address 是要连的 IP 地址：一个域名常有好几个地址，给了就只连这一个，握手时报的域名（SNI）不变。
+    """
+    target = host
+    if address:
+        target = f"[{address}]" if ":" in address else address  # IPv6 地址要加方括号
+    cmd = [find_openssl(), "s_client", "-connect", f"{target}:{port}", "-servername", host]
     if version:
         cmd.append("-tls" + version.replace(".", "_"))
     if groups:
@@ -126,12 +132,14 @@ def handshake_raw(
     groups: str | None = None,
     timeout: float = 10.0,
     version: str | None = "1.3",
+    address: str | None = None,
 ) -> tuple[HandshakeResult, str]:
     """握手一次，返回 (结果, OpenSSL 的原始输出)。原始输出给自检和排查用。
 
     扫描只用默认的 version="1.3"。自检排查时会换成 "1.2" 或 None（不限版本），看服务器到底肯用什么握手。
+    address 见 command()。
     """
-    cmd = command(host, port, groups, version)
+    cmd = command(host, port, groups, version, address)
     try:
         # input=b"" 相当于 </dev/null：握手完就退出
         p = subprocess.run(cmd, input=b"", capture_output=True, timeout=timeout)
@@ -172,26 +180,27 @@ def handshake(
     *,
     groups: str | None = None,
     timeout: float = 10.0,
+    address: str | None = None,
 ) -> HandshakeResult:
-    """强制 TLS 1.3，用 s_client 和 host 握手一次。
+    """强制 TLS 1.3，用 s_client 和 host 握手一次。给了 address 就只连那个 IP 地址。
 
     成功：退出码 0 且输出里有 "New, TLSv1.3"，结果里带上协商出的组和握手签名算法。
     失败：ok=False，detail 是原因，failure 说明是哪一种失败（见 HandshakeResult）。
     自签名证书会打出 verify error，但不影响退出码。
     """
-    return handshake_raw(host, port, groups=groups, timeout=timeout)[0]
+    return handshake_raw(host, port, groups=groups, timeout=timeout, address=address)[0]
 
 
-def supports_tls13(host: str, port: int = 443) -> HandshakeResult:
+def supports_tls13(host: str, port: int = 443, address: str | None = None) -> HandshakeResult:
     """用 OpenSSL 默认的 ClientHello 握手（和新版浏览器一样，带后量子和传统两种 key share）。"""
-    return handshake(host, port)
+    return handshake(host, port, address=address)
 
 
-def supports_tls13_classic(host: str, port: int = 443) -> HandshakeResult:
+def supports_tls13_classic(host: str, port: int = 443, address: str | None = None) -> HandshakeResult:
     """只提供传统的密钥交换组。默认握手没测成时用它再确认一次 TLS 1.3。"""
-    return handshake(host, port, groups=CLASSIC_GROUPS)
+    return handshake(host, port, groups=CLASSIC_GROUPS, address=address)
 
 
-def supports_pq_kex(host: str, port: int = 443) -> HandshakeResult:
+def supports_pq_kex(host: str, port: int = 443, address: str | None = None) -> HandshakeResult:
     """只提供后量子混合组并强制 TLS 1.3：服务器一个都不支持就会握手失败。"""
-    return handshake(host, port, groups=":".join(pq_groups()))
+    return handshake(host, port, groups=":".join(pq_groups()), address=address)

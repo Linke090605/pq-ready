@@ -77,6 +77,7 @@ TEXT = {
         "h_sigs": ["握手签名算法", "网站数"],
         "hs_sigs_classic": "全部是传统算法（RSA 或椭圆曲线），没有一个用后量子签名。密钥交换已经在迁移，签名还没有开始。",
         "hs_stalled": "对带后量子密钥的 ClientHello 不回应、只带传统组的才有回应的网站（{k} 个）：{names}。新版浏览器默认就会带后量子密钥。",
+        "hs_skipped": "有地址握手没回应的网站（{k} 个）：{names}。一个域名常有好几个地址，这些网站排在前面的地址连得上，但 TLS 握手没等到回应；这里测的是后面握得上手的那个地址。",
         "certs": "证书", "life_title": "证书有效期", "life_sub": "{n} 张证书按总有效期分组（天）",
         "life_intro": "行业规则正在分步缩短证书有效期的上限：200 天、100 天、47 天。有效期越短，换成后量子证书时越容易。",
         "h_life": ["有效期（天）", "证书数"], "h_keys": ["证书公钥", "证书数"],
@@ -151,6 +152,7 @@ TEXT = {
         "h_sigs": ["Handshake signature algorithm", "Sites"],
         "hs_sigs_classic": "All of them are classical (RSA or elliptic curve). No site uses a post-quantum signature. Key exchange is migrating; signatures have not started.",
         "hs_stalled": "Sites that do not answer a ClientHello carrying a post-quantum key and only answer one with classical groups ({k}): {names}. Current browsers send a post-quantum key by default.",
+        "hs_skipped": "Sites with an address that did not answer the handshake ({k}): {names}. A domain often has several addresses. For these sites an earlier address accepted the connection but did not answer the TLS handshake in time, so the address that did answer was measured.",
         "certs": "Certificates", "life_title": "Certificate lifetime", "life_sub": "{n} certificates grouped by total lifetime (days)",
         "life_intro": "Industry rules are lowering the maximum certificate lifetime in steps: 200 days, 100 days, 47 days. A shorter lifetime makes the later switch to post-quantum certificates easier.",
         "h_life": ["Lifetime (days)", "Certificates"], "h_keys": ["Certificate public key", "Certificates"],
@@ -214,7 +216,7 @@ def _key_points(key_type: str, bits: float) -> int:
 def load(results_csv: str) -> tuple[pd.DataFrame, pd.DataFrame]:
     """读结果，返回 (测出结果的行, 没测成的行)。"""
     df = pd.read_csv(results_csv, dtype=str, keep_default_na=False)
-    for col in ("category", "scanned_at", "scanned_host", "cdn", "default_group", "sig_alg", "pq_hello"):
+    for col in ("category", "scanned_at", "scanned_host", "cdn", "default_group", "sig_alg", "pq_hello", "ip_skipped"):
         if col not in df:  # 早期的结果文件没有这几列
             df[col] = ""
     done = df[df["score"] != ""].copy()
@@ -519,6 +521,7 @@ def make_report(results_csv: str, outdir: str, lang: str = "zh", history: str | 
         with_tls13 = done[done["tls13"] & (done["default_group"] != "")]
         hybrid_default = int(with_tls13["hybrid_default"].sum())
         stalled = done[done["pq_hello"] == "stalled"]
+        skipped = done[done["ip_skipped"] != ""]
 
         # 摘要
         md += [f"## {t['summary']}", ""]
@@ -579,7 +582,7 @@ def make_report(results_csv: str, outdir: str, lang: str = "zh", history: str | 
 
         # 握手细节
         sigs = done[done["sig_alg"] != ""]["sig_alg"].value_counts()
-        if len(with_tls13) or len(sigs) or len(stalled):
+        if len(with_tls13) or len(sigs) or len(stalled) or len(skipped):
             md += [f"## {t['handshake']}", ""]
         if len(with_tls13):
             groups = with_tls13["default_group"].value_counts()
@@ -595,6 +598,8 @@ def make_report(results_csv: str, outdir: str, lang: str = "zh", history: str | 
                 md += [t["hs_sigs_classic"], ""]
         if len(stalled):
             md += [t["hs_stalled"].format(k=len(stalled), names=_names(stalled["host"], t, limit=20)), ""]
+        if len(skipped):
+            md += [t["hs_skipped"].format(k=len(skipped), names=_names(skipped["host"], t, limit=20)), ""]
 
         # 证书
         lifetimes = done["lifetime"].dropna()
