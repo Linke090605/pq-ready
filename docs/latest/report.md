@@ -1,18 +1,18 @@
 # PQ-Ready 扫描报告
 
-扫描时间：2026-12-14 02:10 到 02:21（UTC）
+扫描时间：2026-12-15 11:25 到 11:34（UTC）
 
 共扫描 269 个网站，269 个测出了结果，0 个没测成。
 
 ## 摘要
 
-- **后量子密钥交换**：179 / 269（67%）能用后量子混合组完成握手。
+- **后量子密钥交换**：180 / 269（67%）能用后量子混合组完成握手。
 - **TLS 1.3**：225 / 269（84%）支持。
-- **等级**：A 81 个，B 98 个，C 2 个，D 88 个；平均 66 分。
-- **分类**：后量子密钥交换支持率最高的是金融（46 / 50），最低的是中国网站（7 / 50）。
-- **CDN 和托管平台**：217 / 269 个网站认出了平台。网站最多的几家，后量子支持数是 Akamai 64 / 70、Cloudflare 31 / 35、CloudFront 30 / 30、Fastly 20 / 25。这几家上开了 TLS 1.3 的网站全部支持后量子。
-- **默认握手**：不特意只给后量子组、像浏览器那样握手时，178 / 269（66%）协商出的就是后量子混合组。
-- **证书**：268 张证书的公钥，RSA 196 张，椭圆曲线 72 张，没有后量子签名算法。支持后量子密钥交换，不等于证书签名已经是后量子的。
+- **等级**：A 82 个，B 98 个，C 2 个，D 87 个；平均 66 分。
+- **分类**：后量子密钥交换支持率最高的是金融（46 / 50），最低的是中国网站（8 / 50）。
+- **CDN 和托管平台**：218 / 269 个网站认出了平台。网站最多的几家，后量子支持数是 Akamai 64 / 70、Cloudflare 33 / 37、CloudFront 31 / 31、Fastly 19 / 24。这几家上开了 TLS 1.3 的网站全部支持后量子。
+- **默认握手**：不特意只给后量子组、像浏览器那样握手时，179 / 269（67%）协商出的就是后量子混合组。
+- **证书**：269 张证书的公钥，RSA 197 张，椭圆曲线 72 张，没有后量子签名算法。支持后量子密钥交换，不等于证书签名已经是后量子的。
 
 ## 等级分布
 
@@ -20,10 +20,10 @@
 
 | 等级 | 分数 | 网站数 |
 | --- | --- | --- |
-| A | ≥ 85 | 81 |
+| A | ≥ 85 | 82 |
 | B | 65–84 | 98 |
 | C | 40–64 | 2 |
-| D | < 40 | 88 |
+| D | < 40 | 87 |
 
 ## 各项支持率
 
@@ -32,8 +32,8 @@
 | 检测项 | 支持的网站 | 比例 |
 | --- | --- | --- |
 | TLS 1.3 | 225 / 269 | 84% |
-| 后量子密钥交换（混合组） | 179 / 269 | 67% |
-| 证书有效期 ≤ 100 天 | 74 / 269 | 28% |
+| 后量子密钥交换（混合组） | 180 / 269 | 67% |
+| 证书有效期 ≤ 100 天 | 75 / 269 | 28% |
 | 证书密钥达标（EC ≥ 256 位或 RSA ≥ 3072 位） | 78 / 269 | 29% |
 
 ## 分类对比
@@ -46,7 +46,7 @@
 | 金融 | 50 | 79 | 46 / 50 | 46 / 50 |
 | 大学 | 72 | 68 | 57 / 72 | 48 / 72 |
 | 美国政府 | 50 | 76 | 46 / 50 | 43 / 50 |
-| 中国网站 | 50 | 32 | 32 / 50 | 7 / 50 |
+| 中国网站 | 50 | 33 | 32 / 50 | 8 / 50 |
 
 ## CDN 和托管平台
 
@@ -57,19 +57,19 @@
 | 平台 | 网站数 | TLS 1.3 | 后量子密钥交换 |
 | --- | --- | --- | --- |
 | Akamai | 70 | 64 / 70 | 64 / 70 |
-| Cloudflare | 35 | 31 / 35 | 31 / 35 |
-| CloudFront | 30 | 30 / 30 | 30 / 30 |
-| Fastly | 25 | 20 / 25 | 20 / 25 |
+| Cloudflare | 37 | 33 / 37 | 33 / 37 |
+| CloudFront | 31 | 31 / 31 | 31 / 31 |
+| Fastly | 24 | 19 / 24 | 19 / 24 |
 | Alibaba Cloud | 11 | 9 / 11 | 1 / 11 |
 | Tencent Cloud | 8 | 4 / 8 | 0 / 8 |
-| Wangsu | 8 | 7 / 8 | 0 / 8 |
 | Azure | 7 | 7 / 7 | 3 / 7 |
+| Wangsu | 7 | 6 / 7 | 0 / 7 |
 | Imperva | 5 | 5 / 5 | 5 / 5 |
 | Google | 4 | 4 / 4 | 4 / 4 |
 | Meta | 3 | 3 / 3 | 3 / 3 |
 | WordPress VIP | 3 | 3 / 3 | 3 / 3 |
 | 其他平台 | 8 | 5 / 8 | 2 / 8 |
-| 没认出来 | 52 | 33 / 52 | 13 / 52 |
+| 没认出来 | 51 | 32 / 51 | 12 / 51 |
 
 ## 握手细节
 
@@ -77,8 +77,8 @@
 
 | 密钥交换组 | 种类 | 网站数 |
 | --- | --- | --- |
-| X25519MLKEM768 | 后量子混合 | 178 |
-| X25519 | 传统 | 43 |
+| X25519MLKEM768 | 后量子混合 | 179 |
+| X25519 | 传统 | 42 |
 | P-384 | 传统 | 2 |
 | P-256 | 传统 | 2 |
 
@@ -102,7 +102,7 @@
 
 | 有效期（天） | 证书数 |
 | --- | --- |
-| ≤ 47 | 5 |
+| ≤ 47 | 6 |
 | 48–100 | 69 |
 | 101–200 | 165 |
 | 201–398 | 29 |
@@ -110,7 +110,7 @@
 
 | 证书公钥 | 证书数 |
 | --- | --- |
-| RSA 2048 | 190 |
+| RSA 2048 | 191 |
 | EC 256 | 69 |
 | RSA 4096 | 5 |
 | EC 384 | 3 |
@@ -118,18 +118,17 @@
 
 ## 趋势
 
-历史目录里只有一次扫描，还画不出趋势。
+![趋势](trend.png)
 
 | 扫描日期 | 测出结果的网站 | TLS 1.3 | 后量子密钥交换 | 平均分 |
 | --- | --- | --- | --- | --- |
 | 2026-12-14 | 269 | 225 / 269（84%） | 179 / 269（67%） | 66 |
+| 2026-12-15 | 269 | 225 / 269（84%） | 180 / 269（67%） | 66 |
 
 ## 典型案例
 
-- **最高分 95**：www.google.com、www.cloudflare.com、www.facebook.com、www.wikipedia.org、youtube.com、chatgpt.com 等 39 个
-- **最低分 0**：www.kuaishou.com
-- **需要复查（1 个）**：有步骤没测成，那一项按不支持算。
-    - www.kuaishou.com：证书：TLS 握手没完成：超时
+- **最高分 95**：www.google.com、www.cloudflare.com、www.facebook.com、www.wikipedia.org、youtube.com、chatgpt.com 等 40 个
+- **最低分 5**：ucsd.edu、cmu.edu、va.gov、www.mgtv.com、www.ifeng.com
 
 ## 全部结果
 
@@ -138,6 +137,7 @@
 | asu.edu → www.asu.edu | 大学 | 95 | A | ✓ | ✓ | EC 256 | 90 天 | Cloudflare |
 | brown.edu → www.brown.edu | 大学 | 95 | A | ✓ | ✓ | EC 256 | 90 天 | Cloudflare |
 | caltech.edu → www.caltech.edu | 大学 | 95 | A | ✓ | ✓ | EC 256 | 90 天 | Cloudflare |
+| canva.com → www.canva.com | 全球热门 | 95 | A | ✓ | ✓ | RSA 2048 | 45 天 | Cloudflare |
 | census.gov → www.census.gov | 美国政府 | 95 | A | ✓ | ✓ | EC 256 | 90 天 | Cloudflare |
 | chatgpt.com | 全球热门 | 95 | A | ✓ | ✓ | EC 256 | 90 天 | Cloudflare |
 | claude.ai | 全球热门 | 95 | A | ✓ | ✓ | EC 256 | 90 天 | Cloudflare |
@@ -197,7 +197,7 @@
 | welcome.miami.edu | 大学 | 90 | A | ✓ | ✓ | RSA 2048 | 90 天 | Akamai |
 | www.irs.gov | 美国政府 | 90 | A | ✓ | ✓ | RSA 2048 | 90 天 | Akamai |
 | www.usa.gov | 美国政府 | 90 | A | ✓ | ✓ | RSA 2048 | 90 天 | CloudFront |
-| x.com | 全球热门 | 90 | A | ✓ | ✓ | RSA 2048 | 90 天 |  |
+| x.com | 全球热门 | 90 | A | ✓ | ✓ | RSA 2048 | 90 天 | Cloudflare |
 | associatedbank.com → www.associatedbank.com | 金融 | 88 | A | ✓ | ✓ | EC 256 | 199 天 | Akamai |
 | bing.com → www.bing.com | 全球热门 | 88 | A | ✓ | ✓ | EC 256 | 198 天 | Akamai |
 | bny.com → www.bny.com | 金融 | 88 | A | ✓ | ✓ | EC 256 | 199 天 | Akamai |
@@ -286,7 +286,7 @@
 | valley.com | 金融 | 83 | B | ✓ | ✓ | RSA 2048 | 199 天 | Fastly |
 | vanderbilt.edu → www.vanderbilt.edu | 大学 | 83 | B | ✓ | ✓ | RSA 2048 | 198 天 | CloudFront |
 | websterbank.com → www.websterbank.com | 金融 | 83 | B | ✓ | ✓ | RSA 2048 | 199 天 | Cloudflare |
-| www.amazon.com | 全球热门 | 83 | B | ✓ | ✓ | RSA 2048 | 198 天 | Akamai |
+| www.amazon.com | 全球热门 | 83 | B | ✓ | ✓ | RSA 2048 | 198 天 | CloudFront |
 | www.apple.com | 全球热门 | 83 | B | ✓ | ✓ | RSA 2048 | 182 天 | Akamai |
 | www.bankofamerica.com | 金融 | 83 | B | ✓ | ✓ | RSA 2048 | 199 天 | Akamai |
 | www.bilibili.com | 中国网站 | 83 | B | ✓ | ✓ | RSA 2048 | 199 天 |  |
@@ -296,7 +296,7 @@
 | www.fidelity.com | 金融 | 83 | B | ✓ | ✓ | RSA 2048 | 199 天 | Akamai |
 | www.nasdaq.com | 金融 | 83 | B | ✓ | ✓ | RSA 2048 | 199 天 | Akamai |
 | www.nyu.edu | 大学 | 83 | B | ✓ | ✓ | RSA 2048 | 199 天 | CloudFront |
-| www.paypal.com | 金融 | 83 | B | ✓ | ✓ | RSA 2048 | 199 天 | Fastly |
+| www.paypal.com | 金融 | 83 | B | ✓ | ✓ | RSA 2048 | 199 天 | Cloudflare |
 | www.reddit.com | 全球热门 | 83 | B | ✓ | ✓ | RSA 2048 | 180 天 | Fastly |
 | www.schwab.com | 金融 | 83 | B | ✓ | ✓ | RSA 2048 | 199 天 | Akamai |
 | www.ssa.gov | 美国政府 | 83 | B | ✓ | ✓ | RSA 2048 | 199 天 | Akamai |
@@ -308,11 +308,11 @@
 | www.ctrip.com | 中国网站 | 80 | B | ✓ | ✓ | EC 256 | 366 天 | Akamai |
 | bokfinancial.com → www.bokfinancial.com | 金融 | 75 | B | ✓ | ✓ | RSA 2048 | 375 天 | Imperva |
 | bu.edu → www.bu.edu | 大学 | 75 | B | ✓ | ✓ | RSA 2048 | 366 天 | CloudFront |
-| canva.com → www.canva.com | 全球热门 | 75 | B | ✓ | ✓ | RSA 2048 | 395 天 | Cloudflare |
 | eastwestbank.com → www.eastwestbank.com | 金融 | 75 | B | ✓ | ✓ | RSA 2048 | 395 天 | CloudFront |
 | northerntrust.com → www.northerntrust.com | 金融 | 75 | B | ✓ | ✓ | RSA 2048 | 365 天 | Akamai |
 | usbank.com → www.usbank.com | 金融 | 75 | B | ✓ | ✓ | RSA 2048 | 397 天 | Akamai |
 | www.aliyun.com | 中国网站 | 75 | B | ✓ | ✓ | RSA 2048 | 397 天 | Alibaba Cloud |
+| www.mi.com | 中国网站 | 75 | B | ✓ | ✓ | RSA 2048 | 397 天 | Akamai |
 | www.microsoft.com | 全球热门 | 75 | B | ✓ | ✓ | RSA 2048 | 360 天 | Akamai |
 | github.com | 全球热门 | 45 | C | ✓ | ✗ | EC 256 | 90 天 |  |
 | washington.edu → www.washington.edu | 大学 | 45 | C | ✓ | ✗ | EC 256 | 90 天 |  |
@@ -342,7 +342,6 @@
 | www.gov.cn | 中国网站 | 33 | D | ✓ | ✗ | RSA 2048 | 198 天 | Baishan Cloud |
 | www.jd.com | 中国网站 | 33 | D | ✓ | ✗ | RSA 2048 | 197 天 | Wangsu |
 | www.mfa.gov.cn | 中国网站 | 33 | D | ✓ | ✗ | RSA 2048 | 199 天 | Wangsu |
-| www.mi.com | 中国网站 | 33 | D | ✓ | ✗ | RSA 2048 | 199 天 | Wangsu |
 | www.pbc.gov.cn | 中国网站 | 33 | D | ✓ | ✗ | RSA 2048 | 199 天 | Wangsu |
 | www.people.com.cn | 中国网站 | 33 | D | ✓ | ✗ | RSA 2048 | 199 天 | Wangsu |
 | www.pinduoduo.com | 中国网站 | 33 | D | ✓ | ✗ | RSA 2048 | 199 天 |  |
@@ -390,6 +389,7 @@
 | www.citi.com | 金融 | 13 | D | ✗ | ✗ | RSA 2048 | 199 天 | Akamai |
 | www.cmbchina.com | 中国网站 | 13 | D | ✗ | ✗ | RSA 2048 | 199 天 |  |
 | www.huawei.com | 中国网站 | 13 | D | ✗ | ✗ | RSA 2048 | 191 天 | Akamai |
+| www.kuaishou.com | 中国网站 | 13 | D | ✗ | ✗ | RSA 2048 | 184 天 |  |
 | www.meituan.com | 中国网站 | 13 | D | ✗ | ✗ | RSA 2048 | 199 天 | Tencent Cloud |
 | www.mit.edu | 大学 | 13 | D | ✗ | ✗ | RSA 2048 | 199 天 | Akamai |
 | www.news.cn | 中国网站 | 13 | D | ✗ | ✗ | RSA 2048 | 199 天 | Baishan Cloud |
@@ -403,7 +403,6 @@
 | va.gov → www.va.gov | 美国政府 | 5 | D | ✗ | ✗ | RSA 2048 | 395 天 |  |
 | www.ifeng.com | 中国网站 | 5 | D | ✗ | ✗ | RSA 2048 | 396 天 | Tencent Cloud |
 | www.mgtv.com | 中国网站 | 5 | D | ✗ | ✗ | RSA 2048 | 365 天 | Tencent Cloud |
-| www.kuaishou.com | 中国网站 | 0 | D | ✗ | ✗ | ? | ? |  |
 
 ## 说明
 

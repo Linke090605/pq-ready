@@ -1,18 +1,18 @@
 # PQ-Ready scan report
 
-Scan time: 2026-12-14 02:10 to 02:21 (UTC)
+Scan time: 2026-12-15 11:25 to 11:34 (UTC)
 
 269 sites scanned: 269 measured, 0 not measured.
 
 ## Summary
 
-- **Post-quantum key exchange**: 179 / 269 (67%) complete a handshake with a post-quantum hybrid group.
+- **Post-quantum key exchange**: 180 / 269 (67%) complete a handshake with a post-quantum hybrid group.
 - **TLS 1.3**: 225 / 269 (84%) support it.
-- **Grades**: 81 A, 98 B, 2 C, 88 D; average score 66.
-- **Categories**: post-quantum key exchange is most common in Finance (46 / 50) and least common in Chinese sites (7 / 50).
-- **CDNs and hosting platforms**: the platform was recognized for 217 / 269 sites. On the largest ones, the sites with post-quantum key exchange are Akamai 64 / 70, Cloudflare 31 / 35, CloudFront 30 / 30, Fastly 20 / 25. On these platforms every site that has TLS 1.3 also has post-quantum key exchange.
-- **Default handshake**: when the client does not insist on post-quantum groups and connects like a browser, 178 / 269 (66%) negotiate a post-quantum hybrid group.
-- **Certificates**: of 268 certificate public keys, 196 are RSA, 72 are elliptic curve. None uses a post-quantum signature algorithm. Post-quantum key exchange does not make the certificate post-quantum.
+- **Grades**: 82 A, 98 B, 2 C, 87 D; average score 66.
+- **Categories**: post-quantum key exchange is most common in Finance (46 / 50) and least common in Chinese sites (8 / 50).
+- **CDNs and hosting platforms**: the platform was recognized for 218 / 269 sites. On the largest ones, the sites with post-quantum key exchange are Akamai 64 / 70, Cloudflare 33 / 37, CloudFront 31 / 31, Fastly 19 / 24. On these platforms every site that has TLS 1.3 also has post-quantum key exchange.
+- **Default handshake**: when the client does not insist on post-quantum groups and connects like a browser, 179 / 269 (67%) negotiate a post-quantum hybrid group.
+- **Certificates**: of 269 certificate public keys, 197 are RSA, 72 are elliptic curve. None uses a post-quantum signature algorithm. Post-quantum key exchange does not make the certificate post-quantum.
 
 ## Grades
 
@@ -20,10 +20,10 @@ Scan time: 2026-12-14 02:10 to 02:21 (UTC)
 
 | Grade | Score | Sites |
 | --- | --- | --- |
-| A | ≥ 85 | 81 |
+| A | ≥ 85 | 82 |
 | B | 65–84 | 98 |
 | C | 40–64 | 2 |
-| D | < 40 | 88 |
+| D | < 40 | 87 |
 
 ## Support by check
 
@@ -32,8 +32,8 @@ Scan time: 2026-12-14 02:10 to 02:21 (UTC)
 | Check | Sites | Share |
 | --- | --- | --- |
 | TLS 1.3 | 225 / 269 | 84% |
-| Post-quantum key exchange (hybrid group) | 179 / 269 | 67% |
-| Certificate lifetime ≤ 100 days | 74 / 269 | 28% |
+| Post-quantum key exchange (hybrid group) | 180 / 269 | 67% |
+| Certificate lifetime ≤ 100 days | 75 / 269 | 28% |
 | Strong certificate key (EC ≥ 256 bits or RSA ≥ 3072 bits) | 78 / 269 | 29% |
 
 ## By category
@@ -46,7 +46,7 @@ Scan time: 2026-12-14 02:10 to 02:21 (UTC)
 | Finance | 50 | 79 | 46 / 50 | 46 / 50 |
 | Universities | 72 | 68 | 57 / 72 | 48 / 72 |
 | US government | 50 | 76 | 46 / 50 | 43 / 50 |
-| Chinese sites | 50 | 32 | 32 / 50 | 7 / 50 |
+| Chinese sites | 50 | 33 | 32 / 50 | 8 / 50 |
 
 ## CDNs and hosting platforms
 
@@ -57,19 +57,19 @@ When a site sits behind a CDN, the CDN is the party that does the handshake. Pla
 | Platform | Sites | TLS 1.3 | Post-quantum key exchange |
 | --- | --- | --- | --- |
 | Akamai | 70 | 64 / 70 | 64 / 70 |
-| Cloudflare | 35 | 31 / 35 | 31 / 35 |
-| CloudFront | 30 | 30 / 30 | 30 / 30 |
-| Fastly | 25 | 20 / 25 | 20 / 25 |
+| Cloudflare | 37 | 33 / 37 | 33 / 37 |
+| CloudFront | 31 | 31 / 31 | 31 / 31 |
+| Fastly | 24 | 19 / 24 | 19 / 24 |
 | Alibaba Cloud | 11 | 9 / 11 | 1 / 11 |
 | Tencent Cloud | 8 | 4 / 8 | 0 / 8 |
-| Wangsu | 8 | 7 / 8 | 0 / 8 |
 | Azure | 7 | 7 / 7 | 3 / 7 |
+| Wangsu | 7 | 6 / 7 | 0 / 7 |
 | Imperva | 5 | 5 / 5 | 5 / 5 |
 | Google | 4 | 4 / 4 | 4 / 4 |
 | Meta | 3 | 3 / 3 | 3 / 3 |
 | WordPress VIP | 3 | 3 / 3 | 3 / 3 |
 | Other platforms | 8 | 5 / 8 | 2 / 8 |
-| Not recognized | 52 | 33 / 52 | 13 / 52 |
+| Not recognized | 51 | 32 / 51 | 12 / 51 |
 
 ## Handshake details
 
@@ -77,8 +77,8 @@ The key-exchange group the server picks when the client connects like a browser 
 
 | Key-exchange group | Kind | Sites |
 | --- | --- | --- |
-| X25519MLKEM768 | post-quantum hybrid | 178 |
-| X25519 | classical | 43 |
+| X25519MLKEM768 | post-quantum hybrid | 179 |
+| X25519 | classical | 42 |
 | P-384 | classical | 2 |
 | P-256 | classical | 2 |
 
@@ -102,7 +102,7 @@ Industry rules are lowering the maximum certificate lifetime in steps: 200 days,
 
 | Lifetime (days) | Certificates |
 | --- | --- |
-| ≤ 47 | 5 |
+| ≤ 47 | 6 |
 | 48–100 | 69 |
 | 101–200 | 165 |
 | 201–398 | 29 |
@@ -110,7 +110,7 @@ Industry rules are lowering the maximum certificate lifetime in steps: 200 days,
 
 | Certificate public key | Certificates |
 | --- | --- |
-| RSA 2048 | 190 |
+| RSA 2048 | 191 |
 | EC 256 | 69 |
 | RSA 4096 | 5 |
 | EC 384 | 3 |
@@ -118,18 +118,17 @@ Industry rules are lowering the maximum certificate lifetime in steps: 200 days,
 
 ## Trend
 
-The history folder holds only one scan, so there is no trend to draw yet.
+![Trend](trend.en.png)
 
 | Scan date | Sites measured | TLS 1.3 | Post-quantum key exchange | Average score |
 | --- | --- | --- | --- | --- |
 | 2026-12-14 | 269 | 225 / 269 (84%) | 179 / 269 (67%) | 66 |
+| 2026-12-15 | 269 | 225 / 269 (84%) | 180 / 269 (67%) | 66 |
 
 ## Notable sites
 
-- **Highest score 95**: www.google.com, www.cloudflare.com, www.facebook.com, www.wikipedia.org, youtube.com, chatgpt.com and others (39 in total)
-- **Lowest score 0**: www.kuaishou.com
-- **Needs review (1)**: a step could not be measured, and that check counts as unsupported.
-    - www.kuaishou.com: certificate: TLS handshake did not complete: timed out
+- **Highest score 95**: www.google.com, www.cloudflare.com, www.facebook.com, www.wikipedia.org, youtube.com, chatgpt.com and others (40 in total)
+- **Lowest score 5**: ucsd.edu, cmu.edu, va.gov, www.mgtv.com, www.ifeng.com
 
 ## All results
 
@@ -138,6 +137,7 @@ The history folder holds only one scan, so there is no trend to draw yet.
 | asu.edu → www.asu.edu | Universities | 95 | A | ✓ | ✓ | EC 256 | 90 days | Cloudflare |
 | brown.edu → www.brown.edu | Universities | 95 | A | ✓ | ✓ | EC 256 | 90 days | Cloudflare |
 | caltech.edu → www.caltech.edu | Universities | 95 | A | ✓ | ✓ | EC 256 | 90 days | Cloudflare |
+| canva.com → www.canva.com | Global top sites | 95 | A | ✓ | ✓ | RSA 2048 | 45 days | Cloudflare |
 | census.gov → www.census.gov | US government | 95 | A | ✓ | ✓ | EC 256 | 90 days | Cloudflare |
 | chatgpt.com | Global top sites | 95 | A | ✓ | ✓ | EC 256 | 90 days | Cloudflare |
 | claude.ai | Global top sites | 95 | A | ✓ | ✓ | EC 256 | 90 days | Cloudflare |
@@ -197,7 +197,7 @@ The history folder holds only one scan, so there is no trend to draw yet.
 | welcome.miami.edu | Universities | 90 | A | ✓ | ✓ | RSA 2048 | 90 days | Akamai |
 | www.irs.gov | US government | 90 | A | ✓ | ✓ | RSA 2048 | 90 days | Akamai |
 | www.usa.gov | US government | 90 | A | ✓ | ✓ | RSA 2048 | 90 days | CloudFront |
-| x.com | Global top sites | 90 | A | ✓ | ✓ | RSA 2048 | 90 days |  |
+| x.com | Global top sites | 90 | A | ✓ | ✓ | RSA 2048 | 90 days | Cloudflare |
 | associatedbank.com → www.associatedbank.com | Finance | 88 | A | ✓ | ✓ | EC 256 | 199 days | Akamai |
 | bing.com → www.bing.com | Global top sites | 88 | A | ✓ | ✓ | EC 256 | 198 days | Akamai |
 | bny.com → www.bny.com | Finance | 88 | A | ✓ | ✓ | EC 256 | 199 days | Akamai |
@@ -286,7 +286,7 @@ The history folder holds only one scan, so there is no trend to draw yet.
 | valley.com | Finance | 83 | B | ✓ | ✓ | RSA 2048 | 199 days | Fastly |
 | vanderbilt.edu → www.vanderbilt.edu | Universities | 83 | B | ✓ | ✓ | RSA 2048 | 198 days | CloudFront |
 | websterbank.com → www.websterbank.com | Finance | 83 | B | ✓ | ✓ | RSA 2048 | 199 days | Cloudflare |
-| www.amazon.com | Global top sites | 83 | B | ✓ | ✓ | RSA 2048 | 198 days | Akamai |
+| www.amazon.com | Global top sites | 83 | B | ✓ | ✓ | RSA 2048 | 198 days | CloudFront |
 | www.apple.com | Global top sites | 83 | B | ✓ | ✓ | RSA 2048 | 182 days | Akamai |
 | www.bankofamerica.com | Finance | 83 | B | ✓ | ✓ | RSA 2048 | 199 days | Akamai |
 | www.bilibili.com | Chinese sites | 83 | B | ✓ | ✓ | RSA 2048 | 199 days |  |
@@ -296,7 +296,7 @@ The history folder holds only one scan, so there is no trend to draw yet.
 | www.fidelity.com | Finance | 83 | B | ✓ | ✓ | RSA 2048 | 199 days | Akamai |
 | www.nasdaq.com | Finance | 83 | B | ✓ | ✓ | RSA 2048 | 199 days | Akamai |
 | www.nyu.edu | Universities | 83 | B | ✓ | ✓ | RSA 2048 | 199 days | CloudFront |
-| www.paypal.com | Finance | 83 | B | ✓ | ✓ | RSA 2048 | 199 days | Fastly |
+| www.paypal.com | Finance | 83 | B | ✓ | ✓ | RSA 2048 | 199 days | Cloudflare |
 | www.reddit.com | Global top sites | 83 | B | ✓ | ✓ | RSA 2048 | 180 days | Fastly |
 | www.schwab.com | Finance | 83 | B | ✓ | ✓ | RSA 2048 | 199 days | Akamai |
 | www.ssa.gov | US government | 83 | B | ✓ | ✓ | RSA 2048 | 199 days | Akamai |
@@ -308,11 +308,11 @@ The history folder holds only one scan, so there is no trend to draw yet.
 | www.ctrip.com | Chinese sites | 80 | B | ✓ | ✓ | EC 256 | 366 days | Akamai |
 | bokfinancial.com → www.bokfinancial.com | Finance | 75 | B | ✓ | ✓ | RSA 2048 | 375 days | Imperva |
 | bu.edu → www.bu.edu | Universities | 75 | B | ✓ | ✓ | RSA 2048 | 366 days | CloudFront |
-| canva.com → www.canva.com | Global top sites | 75 | B | ✓ | ✓ | RSA 2048 | 395 days | Cloudflare |
 | eastwestbank.com → www.eastwestbank.com | Finance | 75 | B | ✓ | ✓ | RSA 2048 | 395 days | CloudFront |
 | northerntrust.com → www.northerntrust.com | Finance | 75 | B | ✓ | ✓ | RSA 2048 | 365 days | Akamai |
 | usbank.com → www.usbank.com | Finance | 75 | B | ✓ | ✓ | RSA 2048 | 397 days | Akamai |
 | www.aliyun.com | Chinese sites | 75 | B | ✓ | ✓ | RSA 2048 | 397 days | Alibaba Cloud |
+| www.mi.com | Chinese sites | 75 | B | ✓ | ✓ | RSA 2048 | 397 days | Akamai |
 | www.microsoft.com | Global top sites | 75 | B | ✓ | ✓ | RSA 2048 | 360 days | Akamai |
 | github.com | Global top sites | 45 | C | ✓ | ✗ | EC 256 | 90 days |  |
 | washington.edu → www.washington.edu | Universities | 45 | C | ✓ | ✗ | EC 256 | 90 days |  |
@@ -342,7 +342,6 @@ The history folder holds only one scan, so there is no trend to draw yet.
 | www.gov.cn | Chinese sites | 33 | D | ✓ | ✗ | RSA 2048 | 198 days | Baishan Cloud |
 | www.jd.com | Chinese sites | 33 | D | ✓ | ✗ | RSA 2048 | 197 days | Wangsu |
 | www.mfa.gov.cn | Chinese sites | 33 | D | ✓ | ✗ | RSA 2048 | 199 days | Wangsu |
-| www.mi.com | Chinese sites | 33 | D | ✓ | ✗ | RSA 2048 | 199 days | Wangsu |
 | www.pbc.gov.cn | Chinese sites | 33 | D | ✓ | ✗ | RSA 2048 | 199 days | Wangsu |
 | www.people.com.cn | Chinese sites | 33 | D | ✓ | ✗ | RSA 2048 | 199 days | Wangsu |
 | www.pinduoduo.com | Chinese sites | 33 | D | ✓ | ✗ | RSA 2048 | 199 days |  |
@@ -390,6 +389,7 @@ The history folder holds only one scan, so there is no trend to draw yet.
 | www.citi.com | Finance | 13 | D | ✗ | ✗ | RSA 2048 | 199 days | Akamai |
 | www.cmbchina.com | Chinese sites | 13 | D | ✗ | ✗ | RSA 2048 | 199 days |  |
 | www.huawei.com | Chinese sites | 13 | D | ✗ | ✗ | RSA 2048 | 191 days | Akamai |
+| www.kuaishou.com | Chinese sites | 13 | D | ✗ | ✗ | RSA 2048 | 184 days |  |
 | www.meituan.com | Chinese sites | 13 | D | ✗ | ✗ | RSA 2048 | 199 days | Tencent Cloud |
 | www.mit.edu | Universities | 13 | D | ✗ | ✗ | RSA 2048 | 199 days | Akamai |
 | www.news.cn | Chinese sites | 13 | D | ✗ | ✗ | RSA 2048 | 199 days | Baishan Cloud |
@@ -403,7 +403,6 @@ The history folder holds only one scan, so there is no trend to draw yet.
 | va.gov → www.va.gov | US government | 5 | D | ✗ | ✗ | RSA 2048 | 395 days |  |
 | www.ifeng.com | Chinese sites | 5 | D | ✗ | ✗ | RSA 2048 | 396 days | Tencent Cloud |
 | www.mgtv.com | Chinese sites | 5 | D | ✗ | ✗ | RSA 2048 | 365 days | Tencent Cloud |
-| www.kuaishou.com | Chinese sites | 0 | D | ✗ | ✗ | ? | ? |  |
 
 ## Notes
 
