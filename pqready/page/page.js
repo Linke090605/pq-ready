@@ -17,6 +17,7 @@ const TEXT = {
     desc: '每周检测一批知名网站有没有换上后量子密钥交换。',
     tagline: '网站后量子就绪检测',
     langLabel: '语言',
+    appLink: '我的域名（内测）',
     h1: (n, pq) => `${n} 个知名网站里，${pq} 个已经用上后量子密钥交换。`,
     rest: (rest, a, b) => `剩下 ${rest} 个里，${a} 个有 TLS 1.3 但还没换，${b} 个连 TLS 1.3 都没有。`,
     failed: k => `另有 ${k} 个这次没测成。`,
@@ -122,6 +123,7 @@ const TEXT = {
     desc: 'A weekly check of whether well-known websites have switched to post-quantum key exchange.',
     tagline: 'Post-quantum readiness of websites',
     langLabel: 'Language',
+    appLink: 'My domains (beta)',
     h1: (n, pq) => `${pq} of ${n} well-known websites already use post-quantum key exchange.`,
     rest: (rest, a, b) => `Of the other ${rest}, ${a} have TLS 1.3 but have not switched, and ${b} do not offer TLS 1.3 at all.`,
     failed: k => `${k} more could not be measured this time.`,
@@ -323,6 +325,7 @@ function renderStatic() {
   $('tb-repo').textContent = D.repo.replace('https://github.com/', '');
   $('repo-link').textContent = 'GitHub';
   $('foot').textContent = t.foot(D.generated);
+  if (D.app) { $('app-link').href = D.app; $('app-link').hidden = false; }  // 有“我的域名”那一页时才显示入口
 }
 
 function renderHero() {

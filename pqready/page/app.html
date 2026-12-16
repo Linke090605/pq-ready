@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="__CSP__">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>我的域名 PQ-Ready</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230f4a96'/%3E%3Ccircle cx='11' cy='16' r='5' fill='%23fff'/%3E%3Ccircle cx='22' cy='16' r='4' fill='none' stroke='%23fff' stroke-width='2'/%3E%3C/svg%3E">
+<style>__CSS__</style>
+</head>
+<body>
+
+<header class="sheet">
+  <div class="wrap">
+    <div class="top">
+      <p class="brand"><a href="../">PQ-Ready</a><span class="tagline" data-t="tagline"></span></p>
+      <div class="lang" role="group" data-t-aria="langLabel">
+        <button type="button" data-lang="zh" lang="zh-CN">中文</button>
+        <button type="button" data-lang="en" lang="en">English</button>
+      </div>
+    </div>
+    <h1 data-t="title"></h1>
+    <p class="lede" data-t="lede"></p>
+  </div>
+</header>
+
+<noscript><p class="wrap noscript">这个页面要开着 JavaScript 才能用。This page needs JavaScript.</p></noscript>
+
+<main class="wrap app" id="main">
+  <p class="status" id="status" role="status" aria-live="polite"></p>
+
+  <section id="s-out" hidden>
+    <button type="button" class="primary" id="sign-in" data-t="signIn"></button>
+    <p class="small note" data-t="signInNote"></p>
+  </section>
+
+  <section id="s-in" hidden>
+    <p class="who"><span id="who"></span><button type="button" class="quiet" id="sign-out" data-t="signOut"></button></p>
+
+    <div id="not-invited" hidden>
+      <p class="notice" id="not-invited-text"></p>
+      <p class="small note" data-t="askInvite"></p>
+    </div>
+
+    <form id="add" hidden novalidate>
+      <label for="host" data-t="addLabel"></label>
+      <div class="add-row">
+        <input id="host" name="host" type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="300" placeholder="example.com">
+        <button type="submit" class="primary" id="add-button" data-t="addButton"></button>
+      </div>
+      <p class="field-msg" id="add-msg" role="alert"></p>
+    </form>
+
+    <h2 id="list-title" hidden></h2>
+    <ul class="domains" id="domains"></ul>
+    <p class="small note" id="list-note" hidden></p>
+  </section>
+</main>
+
+<footer class="wrap foot">
+  <p data-t="foot"></p>
+</footer>
+
+<script type="application/json" id="pq-config">__DATA__</script>
+<script>__VENDOR__</script>
+<script>__JS__</script>
+</body>
+</html>

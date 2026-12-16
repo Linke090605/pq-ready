@@ -109,6 +109,10 @@ button, input, select { font: inherit; }
   color: var(--on-blue-2);
 }
 
+.top-right { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; }
+
+.nav-link { color: var(--on-blue); font-size: 0.875rem; text-underline-offset: 3px; }
+
 .lang, .seg {
   display: inline-flex;
   border: 1px solid var(--blue-line);

@@ -147,6 +147,30 @@ open _site/index.html
 - 连的是哪个 IP 不放进网页。
 - Server 响应头、证书签发者这类字符串是对方服务器说了算的。网页里一律当纯文字显示，并且用内容安全策略只放行自带的那一份脚本和样式。
 
+## 监控服务（内测，正在做）
+
+目标：登录后添加自己的域名，定期检测，有变化发邮件提醒。现在做到第一步：登录和“我的域名”，在 <https://linke090605.github.io/pq-ready/app/>。
+
+- 网页是 `pqready/page/` 里的 `app.html`、`app.css`、`app.js`，由 `site` 命令生成到 `_site/app/index.html`。项目根目录有 `site.config.json` 时才生成。
+- 账号和数据放在 Supabase。表结构和权限规则在 `supabase/schema.sql`。
+- 邀请制：只有 `invites` 表里的邮箱能添加域名，每个账号最多 20 个。
+
+谁能看到、改到哪些数据，由数据库的行级安全策略把关，不靠网页。`tests/test_schema.py` 会起一个临时的 PostgreSQL，把这些规则逐条试一遍；本机没装 PostgreSQL 时这组测试跳过。
+
+搭建步骤：
+
+1. 在 supabase.com 建一个项目。
+2. 在 SQL Editor 里运行 `supabase/schema.sql`。
+3. 在 Table Editor 的 `invites` 表里加上允许使用的邮箱，全部小写。
+4. 在 GitHub 的 Settings → Developer settings → OAuth Apps 新建一个应用：Homepage URL 填网站地址，Authorization callback URL 填 `https://<项目编号>.supabase.co/auth/v1/callback`。
+5. 在 Supabase 的 Authentication → Sign In / Providers → GitHub 里打开开关，填上一步得到的 Client ID 和 Client Secret。
+6. 在 Supabase 的 Authentication → URL Configuration 里，Site URL 和 Redirect URLs 都填 `https://linke090605.github.io/pq-ready/app/`，结尾的斜杠不能少。
+7. 把 `site.config.example.json` 复制成 `site.config.json`，填上项目地址和 publishable key，提交、推送。
+
+`site.config.json` 里只能放 publishable key。它本来就是公开的，能做什么受上面那些规则限制。secret key（和旧式的 service_role）能绕过所有规则：放进去的话，`site` 命令会拒绝生成网页。
+
+网页和数据库通信用的是 Supabase 官方的浏览器库（MIT 许可），文件放在 `pqready/page/vendor/`，不从别的网站加载；`site` 命令会核对它的校验值。
+
 ## 负责任使用
 
 只做和浏览器访问一样的事：每个网站请求首页（只读响应头，跳转最多跟 5 次），做几次普通的 TLS 握手。不做漏洞扫描或端口扫描，不扫内网，每个网站之间至少间隔 1 秒。
@@ -163,7 +187,7 @@ pqready/
   scan.py       批量扫描：限速、失败记录原因、写 CSV
   report.py     Markdown 报告和图
   site.py       生成公开网页
-  page/         网页的模板、样式、脚本
+  page/         网页的模板、样式、脚本（page.* 是公开网页，app.* 是“我的域名”）
   doctor.py     环境自检
 tests/          测试和本地测试服务器脚本
 targets/        域名清单：sample.txt（8 个）、sites50.txt（50 个）、survey.txt（269 个，每一类都写了来源和选法）
@@ -172,6 +196,8 @@ docs/latest/    最新一次自动扫描的报告
 docs/sample/    示例报告
 .github/workflows/weekly-scan.yml   每周自动扫描
 .github/workflows/site.yml          发布公开网页
+supabase/schema.sql                 监控服务的表结构和权限规则
+site.config.example.json            监控服务配置的样子（复制成 site.config.json 再填）
 ```
 
 ## 关于

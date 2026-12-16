@@ -147,6 +147,30 @@ open _site/index.html
 - The IP address that was measured is not published.
 - Strings such as the Server header and the certificate issuer are chosen by the scanned server. The page shows them as plain text only, and its content security policy allows nothing but its own script and style to run.
 
+## Monitoring service (beta, in progress)
+
+The goal: sign in, add your own domains, have them checked regularly, and get an email when something changes. The first step is done: sign-in and "My domains", at <https://linke090605.github.io/pq-ready/app/>.
+
+- The page is `app.html`, `app.css` and `app.js` in `pqready/page/`. The `site` command builds it into `_site/app/index.html`, only when `site.config.json` exists in the project root.
+- Accounts and data live in Supabase. Tables and access rules are in `supabase/schema.sql`.
+- Invite-only: only email addresses in the `invites` table can add domains, at most 20 per account.
+
+Who can see or change which rows is decided by the database's row-level security policies, not by the page. `tests/test_schema.py` starts a temporary PostgreSQL and tries the rules one by one. These tests are skipped on a computer without PostgreSQL.
+
+Setup:
+
+1. Create a project at supabase.com.
+2. Run `supabase/schema.sql` in the SQL Editor.
+3. In the Table Editor, add the allowed email addresses to the `invites` table, in lowercase.
+4. On GitHub, under Settings → Developer settings → OAuth Apps, register an app. Homepage URL is the site's address. Authorization callback URL is `https://<project-ref>.supabase.co/auth/v1/callback`.
+5. In Supabase, under Authentication → Sign In / Providers → GitHub, turn it on and enter the Client ID and Client Secret from the previous step.
+6. In Supabase, under Authentication → URL Configuration, set both Site URL and Redirect URLs to `https://linke090605.github.io/pq-ready/app/`, including the final slash.
+7. Copy `site.config.example.json` to `site.config.json`, fill in the project URL and the publishable key, commit and push.
+
+Only the publishable key may go into `site.config.json`. It is public by design, and the rules above limit what it can do. A secret key (or a legacy service_role key) bypasses every rule: with one in the file, the `site` command refuses to build the pages.
+
+The page talks to the database through Supabase's official browser library (MIT licence). The file is kept in `pqready/page/vendor/` and is not loaded from another site, and the `site` command verifies its checksum.
+
 ## Responsible use
 
 It only does what a browser visit does: it requests the home page (headers only, following at most 5 redirects) and makes a few ordinary TLS handshakes per site. No vulnerability scanning, no port scanning, no internal networks, and at least 1 second between sites.
@@ -163,7 +187,7 @@ pqready/
   scan.py       batch scan: rate limit, recorded failure reasons, CSV output
   report.py     Markdown report and charts
   site.py       builds the public page
-  page/         the page's template, style and script
+  page/         templates, styles and scripts (page.* is the public page, app.* is "My domains")
   doctor.py     environment self-check
 tests/          tests and the local test server script
 targets/        site lists: sample.txt (8 sites), sites50.txt (50 sites), survey.txt (269 sites, with the source and selection rule for each category)
@@ -172,6 +196,8 @@ docs/latest/    report from the latest automated scan
 docs/sample/    sample report
 .github/workflows/weekly-scan.yml   the weekly automated scan
 .github/workflows/site.yml          publishes the public page
+supabase/schema.sql                 tables and access rules for the monitoring service
+site.config.example.json            what the monitoring config looks like (copy to site.config.json and fill in)
 ```
 
 ## About

@@ -3,6 +3,8 @@
 把一次扫描的结果（加上历史目录里以前的结果）做成一个 index.html。样式、脚本、数据都在这一个文件里，
 不引用任何外部资源。
 
+项目根目录有 site.config.json（监控服务的配置）时，再多生成一页 app/index.html：登录和“我的域名”。
+
 这个模块只用 Python 标准库，生成网页的机器不用装 pandas 这些包。
 
 两条规矩：
@@ -29,6 +31,12 @@ PAGE = Path(__file__).parent / "page"  # page.html、page.css、page.js
 MIN_PLATFORM_SITES = 3  # 网站数不到这个数的平台并成“其他平台”（和 report.py 一致）
 MAX_CHANGE_SCANS = 26  # 变化记录只留最近这么多次扫描的
 MAX_POINTS = [50, 20, 20, 10]  # 四项各自的满分：后量子密钥交换、TLS 1.3、证书有效期、证书密钥
+
+CONFIG_FILE = "site.config.json"  # 监控服务的配置：Supabase 项目地址和公开密钥
+# “我的域名”那一页用 Supabase 官方的浏览器库和数据库通信。库文件放在仓库里，不从别的网站加载；
+# 这里登记它的校验值，文件被改过就不生成网页。
+VENDOR = PAGE / "vendor" / "supabase-js-2.120.1.min.js"
+VENDOR_SHA256 = "cd6b2c20154d569a06b18f3e73493db0e2d59b2ae44dd8317a046a8613ca5246"
 
 # 下面两张表和 report.py 里英文报告用的一样（tests/test_site.py 会核对）
 CATEGORY_EN = {
@@ -236,9 +244,11 @@ def changes(prev: list[dict], cur: list[dict], date: str) -> list[dict]:
     return out
 
 
-def build_data(rows: list[dict], date: str, previous: list[tuple[str, list[dict]]], automated: bool, generated: str) -> dict:
-    """网页里嵌的那份数据。rows 是这次扫描，previous 是以前的扫描 [(日期, 行)]，从早到晚。"""
+def build_data(rows: list[dict], date: str, previous: list[tuple[str, list[dict]]], automated: bool, generated: str, app: bool = False) -> dict:
+    """网页里嵌的那份数据。rows 是这次扫描，previous 是以前的扫描 [(日期, 行)]，从早到晚。app：有没有“我的域名”那一页。"""
     data: dict = {"v": 1, "repo": REPO, "automated": automated, "generated": generated, "scan": None}
+    if app:
+        data["app"] = "app/"
     if not rows:
         return data
 
@@ -297,8 +307,79 @@ def render(data: dict) -> str:
     return html.replace("__DATA__", _embed(data), 1)  # 数据最后填：里面就算出现上面那些记号也不会被替换
 
 
-def build(results: str | None, outdir: str, history: str | None = None, automated: bool | None = None, now: datetime | None = None) -> int:
-    """生成 outdir/index.html。results 不给就用历史目录里最新的一份。返回退出码。"""
+# ---------- 监控服务那一页（登录、我的域名） ----------
+
+class ConfigError(ValueError):
+    """site.config.json 有问题。"""
+
+
+def _key_kind(key: str) -> str:
+    """这个 Supabase 密钥是哪一种：public（可以放进网页）、secret（绝对不能）、unknown。"""
+    if key.startswith("sb_secret_"):
+        return "secret"
+    if re.fullmatch(r"sb_publishable_[A-Za-z0-9_-]{10,}", key):
+        return "public"
+    parts = key.split(".")
+    if len(parts) == 3:  # 旧式密钥是一个 JWT，中间那段写着它的角色
+        try:
+            role = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4))).get("role")
+        except (ValueError, AttributeError):
+            return "unknown"
+        return {"anon": "public", "service_role": "secret"}.get(role, "unknown")
+    return "unknown"
+
+
+def read_config(path: str) -> dict:
+    """读监控服务的配置。地址格式不对、密钥认不出来、或者放的是服务端密钥，都报 ConfigError。"""
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, ValueError) as e:
+        raise ConfigError(f"{path} 读不了：{e}") from None
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{path} 里应该是一个 JSON 对象。")
+    url = str(raw.get("supabase_url", "")).strip().rstrip("/")
+    key = str(raw.get("supabase_key", "")).strip()
+    if not re.fullmatch(r"https://[a-z0-9]{8,40}\.supabase\.co", url):
+        raise ConfigError("supabase_url 应该长这样：https://abcdefghijklmnop.supabase.co")
+    kind = _key_kind(key)
+    if kind == "secret":
+        raise ConfigError(
+            "supabase_key 里放的是服务端密钥（secret key 或 service_role）。它能绕过所有权限检查，"
+            "绝对不能放进网页，也不能提交到仓库。换成 publishable key，并到 Supabase 后台把这个密钥作废。"
+        )
+    if kind != "public":
+        raise ConfigError("认不出 supabase_key：应该是 sb_publishable_ 开头的 publishable key。")
+    return {"url": url, "key": key}
+
+
+def render_app(config: dict) -> str:
+    """“我的域名”那一页。和公开网页一样是一个文件，只放行自带的脚本和样式；另外只允许它连这一个 Supabase 项目。"""
+    html = (PAGE / "app.html").read_text(encoding="utf-8")
+    css = (PAGE / "page.css").read_text(encoding="utf-8") + (PAGE / "app.css").read_text(encoding="utf-8")
+    vendor = VENDOR.read_text(encoding="utf-8")
+    js = (PAGE / "app.js").read_text(encoding="utf-8")
+    if hashlib.sha256(vendor.encode("utf-8")).hexdigest() != VENDOR_SHA256:
+        raise ConfigError(f"{VENDOR.name} 和登记的校验值对不上：文件被改过，或者没下载完整。")
+    csp = (
+        f"default-src 'none'; script-src {_hash(vendor)} {_hash(js)}; style-src {_hash(css)}; img-src data:; "
+        f"connect-src {config['url']}; base-uri 'none'; form-action 'none'"
+    )
+    for mark, text in (("__CSP__", csp), ("__CSS__", css), ("__VENDOR__", vendor), ("__JS__", js)):
+        html = html.replace(mark, text, 1)
+    return html.replace("__DATA__", _embed({"url": config["url"], "key": config["key"], "repo": REPO}), 1)
+
+
+def build(results: str | None, outdir: str, history: str | None = None, automated: bool | None = None,
+          now: datetime | None = None, config: str | None = None) -> int:
+    """生成 outdir/index.html；给了 config 就再生成 outdir/app/index.html。results 不给就用历史目录里最新的一份。返回退出码。"""
+    app_page = None
+    if config:
+        try:
+            app_page = render_app(read_config(config))
+        except ConfigError as e:
+            print(f"配置有问题，网页没有生成。{e}")
+            return 1
     scans = history_files(history)
     if results:
         rows = read_rows(results)
@@ -317,11 +398,13 @@ def build(results: str | None, outdir: str, history: str | None = None, automate
     if automated is None:
         automated = os.environ.get("GITHUB_ACTIONS") == "true"
     generated = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%d %H:%M")
-    data = build_data(rows, date, [(d, read_rows(p)) for d, p in earlier], automated, generated)
+    data = build_data(rows, date, [(d, read_rows(p)) for d, p in earlier], automated, generated, app=bool(app_page))
 
-    os.makedirs(outdir, exist_ok=True)
-    path = os.path.join(outdir, "index.html")
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
-        f.write(render(data))
-    print(f"网页写好了：{path}")
+    pages = [("index.html", render(data))] + ([(os.path.join("app", "index.html"), app_page)] if app_page else [])
+    for name, html in pages:
+        path = os.path.join(outdir, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(html)
+        print(f"网页写好了：{path}")
     return 0

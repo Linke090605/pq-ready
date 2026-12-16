@@ -361,7 +361,143 @@ def test_result_file_without_times_uses_today(tmp_path):
 
 def test_command_line(tmp_path, capsys, monkeypatch):
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.chdir(tmp_path)  # 不受项目根目录里那份 site.config.json 的影响
     results = write_csv(tmp_path / "results.csv", [row("a.com")])
     assert main(["site", results, "-o", str(tmp_path / "out")]) == 0
     assert (tmp_path / "out" / "index.html").exists()
     assert main(["site", "-o", str(tmp_path / "none")]) == 2
+
+
+# ---------- “我的域名”那一页和它的配置 ----------
+
+CONFIG = {"supabase_url": "https://abcdefghijklmnopqrst.supabase.co", "supabase_key": "sb_publishable_abcdefghij1234567890"}
+
+
+def old_style_key(role):
+    """旧式的 Supabase 密钥：一个 JWT，中间那段写着角色。"""
+    part = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).rstrip(b"=").decode()
+    return f'{part({"alg": "HS256", "typ": "JWT"})}.{part({"iss": "supabase", "ref": "abcdefghijklmnopqrst", "role": role})}.c2lnbmF0dXJl'
+
+
+def write_config(tmp_path, name="site.config.json", **changes):
+    path = tmp_path / name
+    path.write_text(json.dumps({**CONFIG, **changes}), encoding="utf-8")
+    return str(path)
+
+
+def test_config_is_read_and_tidied(tmp_path):
+    path = write_config(tmp_path, supabase_url=" https://abcdefghijklmnopqrst.supabase.co/ ", supabase_key=" sb_publishable_abcdefghij1234567890\n")
+    assert site.read_config(path) == {"url": "https://abcdefghijklmnopqrst.supabase.co", "key": "sb_publishable_abcdefghij1234567890"}
+    assert site.read_config(write_config(tmp_path, supabase_key=old_style_key("anon")))["key"].count(".") == 2  # 旧式的公开密钥也认
+
+
+@pytest.mark.parametrize("key", ["sb_secret_abcdefghij1234567890", old_style_key("service_role")])
+def test_a_secret_key_is_refused(tmp_path, capsys, key):
+    path = write_config(tmp_path, supabase_key=key)
+    with pytest.raises(site.ConfigError, match="服务端密钥"):
+        site.read_config(path)
+    results = write_csv(tmp_path / "results.csv", [row("a.com")])
+    assert site.build(results, str(tmp_path / "out"), config=path, now=NOW) == 1
+    assert not (tmp_path / "out").exists()  # 一个文件都不写：带着服务端密钥的网页不能出现在任何地方
+    assert "服务端密钥" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("changes", [
+    {"supabase_url": "http://abcdefghijklmnopqrst.supabase.co"}, {"supabase_url": "https://example.com"},
+    {"supabase_url": "https://abcdefghijklmnopqrst.supabase.co.evil.example"}, {"supabase_url": "https://abcdefghijklmnopqrst.supabase.co/rest; script-src *"},
+    {"supabase_url": ""}, {"supabase_key": ""}, {"supabase_key": "abc"}, {"supabase_key": old_style_key("authenticated")}, {"supabase_key": "a.b.c"},
+])
+def test_bad_config_is_refused(tmp_path, changes):
+    with pytest.raises(site.ConfigError):
+        site.read_config(write_config(tmp_path, **changes))
+
+
+def test_unreadable_config_is_refused(tmp_path):
+    for text in ("not json", "[]", '"text"'):
+        (tmp_path / "c.json").write_text(text, encoding="utf-8")
+        with pytest.raises(site.ConfigError):
+            site.read_config(str(tmp_path / "c.json"))
+    with pytest.raises(site.ConfigError):
+        site.read_config(str(tmp_path / "missing.json"))
+
+
+def test_app_page_is_built_only_with_a_config(tmp_path):
+    results = write_csv(tmp_path / "results.csv", [row("a.com")])
+    assert site.build(results, str(tmp_path / "plain"), now=NOW) == 0
+    assert not (tmp_path / "plain" / "app").exists()
+    assert "app" not in embedded((tmp_path / "plain" / "index.html").read_text(encoding="utf-8"))
+
+    assert site.build(results, str(tmp_path / "full"), config=write_config(tmp_path), now=NOW) == 0
+    assert embedded((tmp_path / "full" / "index.html").read_text(encoding="utf-8"))["app"] == "app/"  # 公开网页上出现入口
+    app = (tmp_path / "full" / "app" / "index.html").read_text(encoding="utf-8")
+    config = json.loads(re.search(r'<script type="application/json" id="pq-config">(.*?)</script>', app, re.S).group(1))
+    assert config == {"url": CONFIG["supabase_url"], "key": CONFIG["supabase_key"], "repo": site.REPO}
+
+
+def test_app_page_runs_only_its_own_code_and_talks_only_to_the_project():
+    html = site.render_app({"url": CONFIG["supabase_url"], "key": CONFIG["supabase_key"]})
+    csp = re.search(r'http-equiv="Content-Security-Policy" content="([^"]+)"', html).group(1)
+    scripts = re.findall(r"<script>(.*?)</script>", html, re.S)
+    styles = re.findall(r"<style>(.*?)</style>", html, re.S)
+    assert len(scripts) == 2 and len(styles) == 1 and html.count("<script") == 3  # 库、页面脚本，再加一个放配置的
+    assert csp == (
+        f"default-src 'none'; script-src {sha256(scripts[0])} {sha256(scripts[1])}; style-src {sha256(styles[0])}; img-src data:; "
+        "connect-src https://abcdefghijklmnopqrst.supabase.co; base-uri 'none'; form-action 'none'"
+    )
+    assert "unsafe" not in csp and "*" not in csp
+    assert scripts[0] == site.VENDOR.read_text(encoding="utf-8")
+    outside = re.findall(r"""(?:src|href)\s*=\s*["']?((?:https?:)?//[^"' >]*)""", html.split("<script>")[0])
+    assert outside == []  # 页面本身不引用任何外部文件
+    assert not re.search(r"\sstyle\s*=", html.split("<script>")[0])
+
+
+def test_vendored_library_is_pinned(tmp_path, monkeypatch):
+    assert hashlib.sha256(site.VENDOR.read_bytes()).hexdigest() == site.VENDOR_SHA256
+    assert (site.VENDOR.parent / "supabase-js.LICENSE.txt").read_text(encoding="utf-8").startswith("MIT License")
+    changed = tmp_path / site.VENDOR.name
+    changed.write_text(site.VENDOR.read_text(encoding="utf-8") + "\n/* 多了一行 */", encoding="utf-8")
+    monkeypatch.setattr(site, "VENDOR", changed)
+    with pytest.raises(site.ConfigError, match="校验值"):
+        site.render_app({"url": CONFIG["supabase_url"], "key": CONFIG["supabase_key"]})
+
+
+def test_app_files_are_safe_to_assemble():
+    js = (site.PAGE / "app.js").read_text(encoding="utf-8")
+    css = (site.PAGE / "app.css").read_text(encoding="utf-8")
+    html = (site.PAGE / "app.html").read_text(encoding="utf-8")
+    vendor = site.VENDOR.read_text(encoding="utf-8")
+    for mark in ("__CSP__", "__CSS__", "__VENDOR__", "__JS__", "__DATA__"):
+        assert mark not in js and mark not in css and mark not in vendor and html.count(mark) == 1
+    assert "</script" not in js.lower() and "</script" not in vendor.lower() and "</style" not in css.lower()
+    for banned in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", "setAttribute('style'"):
+        assert banned not in js, banned
+    assert "service_role" not in js and "sb_secret" not in js
+
+
+def test_app_texts_exist_in_both_languages():
+    js = (site.PAGE / "app.js").read_text(encoding="utf-8")
+    zh = js[js.index("  zh: {"):js.index("  en: {")]
+    en = js[js.index("  en: {"):js.index("// ---------- 状态")]
+    keys = lambda block: re.findall(r"^    (\w+):", block, re.M)
+    assert keys(zh) == keys(en) and len(keys(zh)) > 25
+
+
+def test_page_and_database_agree_on_what_a_domain_is():
+    """网页里提前检查域名用的两条规则，要和数据库约束里的一字不差。"""
+    js = (site.PAGE / "app.js").read_text(encoding="utf-8")
+    sql = (Path(site.__file__).parent.parent / "supabase" / "schema.sql").read_text(encoding="utf-8")
+    in_page = re.search(r"const HOST = /(.+)/;", js).group(1), re.search(r"const NOT_PUBLIC = /(.+)/;", js).group(1)
+    in_database = re.search(r"host ~ '(.+)'", sql).group(1), re.search(r"host !~ '(.+)'", sql).group(1)
+    assert in_page == in_database
+    assert "const MAX = 20;" in js and ">= 20 then" in sql
+
+
+def test_command_line_uses_the_config_in_the_current_folder(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    results = write_csv(tmp_path / "results.csv", [row("a.com")])
+    assert main(["site", results, "-o", "first"]) == 0 and not (tmp_path / "first" / "app").exists()
+    write_config(tmp_path)
+    assert main(["site", results, "-o", "second"]) == 0 and (tmp_path / "second" / "app" / "index.html").exists()
+    write_config(tmp_path, name="other.json", supabase_key="sb_secret_abcdefghij1234567890")
+    assert main(["site", results, "-o", "third", "--config", "other.json"]) == 1 and not (tmp_path / "third").exists()
+    assert main(["site", results, "-o", "fourth", "--config", "missing.json"]) == 1

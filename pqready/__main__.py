@@ -24,6 +24,7 @@ def main(argv=None) -> int:
     p_site.add_argument("results", nargs="?", help="scan 输出的 CSV；不给就用历史目录里最新的一份")
     p_site.add_argument("-o", "--outdir", default="_site", help="网页输出目录")
     p_site.add_argument("--history", metavar="目录", help="历史结果所在的目录：网页里加上趋势和变化")
+    p_site.add_argument("--config", metavar="文件", help="监控服务的配置；不给就用当前目录下的 site.config.json（有的话）")
 
     p_doctor = sub.add_parser("doctor", help="自检：OpenSSL 版本、认识哪些后量子组，并试测一个网站")
     p_doctor.add_argument("host", nargs="?", default="www.cloudflare.com", help="试测的网站，默认 www.cloudflare.com")
@@ -40,9 +41,12 @@ def main(argv=None) -> int:
 
         make_report(args.results, args.outdir, lang=args.lang, history=args.history)
     elif args.command == "site":
-        from .site import build
+        import os
 
-        return build(args.results, args.outdir, history=args.history)
+        from .site import CONFIG_FILE, build
+
+        config = args.config or (CONFIG_FILE if os.path.exists(CONFIG_FILE) else None)
+        return build(args.results, args.outdir, history=args.history, config=config)
     elif args.command == "doctor":
         from .doctor import run
 
