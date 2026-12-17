@@ -53,8 +53,11 @@ def read_targets(path: str) -> list[str]:
     return [target for target, _ in _read(path)]
 
 
-def scan_one(host: str, port: int = 443) -> dict:
+def scan_one(host: str, port: int = 443, guard=None, retry: bool = True) -> dict:
     """检测一个域名，返回一行结果（dict，键是 COLUMNS；category 由 scan_file 填）。
+
+    guard 和 retry 是给检测服务用的：guard 是每次连接前的安全检查（见 guard.py），给了它，
+    握手就只连它核对过的地址；retry=False 是连不上时不再等几秒重试（有人在等结果）。
 
     先像浏览器一样访问一次，找到访问者最后落在的主机（scanned_host），后面测的都是它。
     一个域名常有好几个地址：访问首页时握上手的是哪个（ip），后面的握手就都连哪个，测的始终是同一台服务器。
@@ -72,10 +75,11 @@ def scan_one(host: str, port: int = 443) -> dict:
     errors: list[str] = []
 
     # 1. 访问首页：找到主站，顺便拿到证书链、协议版本和响应头
-    v = web.visit(host, port)
-    if v.unreachable:  # 域名解析失败、连接超时可能只是一时的（实测 www.berkeley.edu 出现过）：等几秒再试一次
+    checked = {"guard": guard} if guard is not None else {}
+    v = web.visit(host, port, **checked)
+    if v.unreachable and retry:  # 域名解析失败、连接超时可能只是一时的（实测 www.berkeley.edu 出现过）：等几秒再试一次
         time.sleep(RETRY_WAIT)
-        v = web.visit(host, port)
+        v = web.visit(host, port, **checked)
     row["redirect"] = v.redirect
     if v.unreachable:
         row["error"] = f"连不上：{v.error}"
@@ -85,6 +89,9 @@ def scan_one(host: str, port: int = 443) -> dict:
     row["scanned_host"] = v.host
     row["ip"] = v.address
     row["ip_skipped"] = " ".join(v.skipped)  # 排在前面、握手没回应而被跳过的地址
+    if guard is not None and not v.address:
+        # 没有地址的话 OpenSSL 会自己去解析域名，那就绕过安全检查了
+        raise RuntimeError("访问首页没有留下连的是哪个地址，握手没法只连核对过的地址")
     at = {"address": v.address} if v.address else {}  # 后面的握手都连同一个地址
     row["http_status"] = v.status  # 0：TLS 连上了，但没等到 HTTP 回应
     row["cdn"] = web.detect_cdn(v.headers, v.cname)

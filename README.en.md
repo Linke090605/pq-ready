@@ -120,6 +120,8 @@ python -m pytest -q
 
 Run the first command in one terminal. It starts four local test servers (post-quantum / TLS 1.3 only / TLS 1.2 only / another hybrid group). Run the second in another terminal. A few tests are skipped when the test servers are not running.
 
+On every code push to `master`, GitHub Actions also runs the whole suite in a container that has OpenSSL 3.5 and PostgreSQL, with nothing skipped (`.github/workflows/image.yml`).
+
 ## Weekly automated scan
 
 `.github/workflows/weekly-scan.yml` makes GitHub scan `targets/survey.txt` every Monday:
@@ -149,7 +151,7 @@ open _site/index.html
 
 ## Monitoring service (beta, in progress)
 
-The goal: sign in, add your own domains, have them checked regularly, and get an email when something changes. The first step is done: sign-in and "My domains", at <https://linke090605.github.io/pq-ready/app/>.
+The goal: sign in, add your own domains, have them checked regularly, and get an email when something changes. Done so far: sign-in and "My domains", at <https://linke090605.github.io/pq-ready/app/>, and a check service that measures any website on the spot (see below; it appears on the page once it is deployed). Scheduled checks and email alerts are not built yet.
 
 - The page is `app.html`, `app.css` and `app.js` in `pqready/page/`. The `site` command builds it into `_site/app/index.html`, only when `site.config.json` exists in the project root.
 - Accounts and data live in Supabase. Tables and access rules are in `supabase/schema.sql`.
@@ -171,9 +173,32 @@ Only the publishable key may go into `site.config.json`. It is public by design,
 
 The page talks to the database through Supabase's official browser library (MIT licence). The file is kept in `pqready/page/vendor/` and is not loaded from another site, and the `site` command verifies its checksum.
 
+### Check service
+
+A signed-in person who is on the beta list enters a public domain on the "My domains" page and gets it measured on the spot. The result looks the same as a site's details on the public page.
+
+- One endpoint: `POST /v1/check` with the body `{"host": "example.com"}` and the sign-in token in the request header. The code is in `pqready/service.py`.
+- Who may use it: the service calls the database function `is_invited()` with the caller's own token. The database rejects a forged token and returns false for someone who is not on the list. The service holds only the publishable key, has no key that bypasses access rules, and writes nothing to the database.
+- What it measures: only websites on the public internet (`pqready/guard.py`). Before every connection it checks all addresses the name resolves to and connects to none that are private, loopback or internal to a cloud platform. It connects only to ports 443 and 80, and it connects to the addresses it checked without resolving the name a second time.
+- How much: 10 checks a minute and 200 a day per person, the same website is not measured again within 10 minutes, at most 3 websites are measured at once, and one check waits at most 1 minute.
+- Who may call it: in a browser, only this project's pages (CORS allows only `https://linke090605.github.io`).
+
+To try it on your own computer:
+
+```bash
+python -m pqready serve
+curl http://127.0.0.1:8080/healthz
+```
+
+In production it is a container (`Dockerfile`: Debian 13, Python 3.14, OpenSSL 3.5, gunicorn, not running as root). After each push, `.github/workflows/image.yml` runs the tests, builds the image, starts it and tries it, and only then pushes it to `ghcr.io/linke090605/pq-ready`. The container runs on Azure Container Apps and scales to zero when idle. The service does not run inside GitHub Actions: GitHub's terms do not allow using Actions as a server, so Actions only tests and publishes the image here.
+
+Once it is deployed, put the service address into `api_url` in `site.config.json` (just `https://hostname`) and push. The "My domains" page then shows a "Check" button, and the page's content security policy allows that one extra address and nothing else.
+
 ## Responsible use
 
 It only does what a browser visit does: it requests the home page (headers only, following at most 5 redirects) and makes a few ordinary TLS handshakes per site. No vulnerability scanning, no port scanning, no internal networks, and at least 1 second between sites.
+
+The check service has more limits, because its users decide what gets measured: only invited people can use it, it measures only websites on the public internet, each person is rate limited, and the same website is measured at most once in 10 minutes.
 
 ## Project layout
 
@@ -187,8 +212,11 @@ pqready/
   scan.py       batch scan: rate limit, recorded failure reasons, CSV output
   report.py     Markdown report and charts
   site.py       builds the public page
-  page/         templates, styles and scripts (page.* is the public page, app.* is "My domains")
+  page/         templates, styles and scripts (page.* is the public page, app.* is "My domains", detail.js is the result display both share)
   doctor.py     environment self-check
+  guard.py      safety check for the check service: public addresses only
+  service.py    the check service: a signed-in person measures a website on the spot
+  wsgi.py       entry point of the check service in production
 tests/          tests and the local test server script
 targets/        site lists: sample.txt (8 sites), sites50.txt (50 sites), survey.txt (269 sites, with the source and selection rule for each category)
 history/        results of the weekly automated scans, one file each
@@ -196,8 +224,11 @@ docs/latest/    report from the latest automated scan
 docs/sample/    sample report
 .github/workflows/weekly-scan.yml   the weekly automated scan
 .github/workflows/site.yml          publishes the public page
+.github/workflows/image.yml         runs all tests, builds and publishes the check service's container image
 supabase/schema.sql                 tables and access rules for the monitoring service
 site.config.example.json            what the monitoring config looks like (copy to site.config.json and fill in)
+Dockerfile, gunicorn.conf.py        the check service's container image and how it runs
+requirements-server.txt             packages installed in the container, with checksums (generated from requirements-server.in)
 ```
 
 ## About

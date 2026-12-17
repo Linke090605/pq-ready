@@ -1,13 +1,18 @@
-/* “我的域名”那一页的脚本：登录、添加域名、移除域名。
-   和数据库通信用的是 Supabase 官方的浏览器库（上一个 script 标签，全局变量 supabase）。
+/* “我的域名”那一页的脚本：登录、添加域名、移除域名；配置里填了检测服务的地址时，还能当场检测一个网站。
+   和数据库通信用的是 Supabase 官方的浏览器库（前面的 script 标签，全局变量 supabase）。
    谁能看到、改到哪些行，由数据库的行级安全策略决定（supabase/schema.sql）；这里做的检查只是为了早点给出提示。
+   检测是检测服务做的（pqready/service.py）：这里带着登录令牌把域名发过去，结果用 detail.js 显示，和公开网页一个样。
    页面上的文字一律用 textContent 放，不拼 HTML。 */
 (() => {
 'use strict';
 
 const CFG = JSON.parse(document.getElementById('pq-config').textContent);
+const API = CFG.api || '';  // 检测服务的地址；没配就没有“检测”这个功能
 const $ = id => document.getElementById(id);
+const el = PQDetail.el;
 const MAX = 20;
+const CHECK_TIMEOUT = 100000;  // 等检测服务多久（毫秒）。服务自己最多测一分钟，再留出它从休眠里醒过来的时间
+const SLOW_AFTER = 5000;       // 等了这么久还没结果，就告诉人可能是服务在启动
 // 这两条和 supabase/schema.sql 里 domains_host_format 的规则一致
 const HOST = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+([a-z]{2,63}|xn--[a-z0-9-]{1,59})$/;
 const NOT_PUBLIC = /\.(local|localhost|localdomain|internal|intranet|lan|home|corp|test|example|invalid|onion|arpa)$/;
@@ -19,6 +24,7 @@ const TEXT = {
     langLabel: '语言',
     title: '我的域名',
     lede: '内测中，凭邀请使用。现在可以登录并添加域名；自动检测和邮件提醒还在做。',
+    ledeCheck: '内测中，凭邀请使用。现在可以当场检测任意一个网站，也可以把自己的域名加进列表；定时检测和邮件提醒还在做。',
     loading: '正在检查登录状态…',
     broken: '页面没有加载完整，刷新一下试试。',
     signIn: '用 GitHub 登录',
@@ -30,6 +36,23 @@ const TEXT = {
     askInvite: '想参加内测，把上面这个邮箱发给邀请你的人，请他加进名单，然后刷新这个页面。',
     addLabel: '添加一个域名',
     addButton: '添加',
+    checkOrAddLabel: '检测或添加一个域名',
+    checkButton: '检测',
+    addToList: '加到列表',
+    checking: host => `正在检测 ${host}…`,
+    checkingSlow: host => `正在检测 ${host}… 检测服务闲着的时候会休眠，叫醒它可能要半分钟。`,
+    fresh: '刚测完。',
+    cachedNote: m => m < 1 ? '这是不到一分钟前测的结果。同一个网站十分钟内不重复检测。' : `这是 ${m} 分钟前测的结果。同一个网站十分钟内不重复检测。`,
+    listNoteCheck: '点域名右边的“检测”可以马上测一次。定时检测上线后，结果会显示在每个域名旁边。',
+    checkNote: '检测是检测服务做的：你输入的域名会发给它，它会记下哪个账号在什么时候测了哪个域名，用来排查问题和防止滥用。',
+    cNotPublic: '这个域名指向的不是公网地址，不能检测。',
+    cPort: '这个网站把访问者带去了 443 以外的端口，检测服务不连那些端口。',
+    cRate: n => n > 90 ? `检测得太频繁了，${Math.ceil(n / 60)} 分钟后再试。` : `检测得太频繁了，${n} 秒后再试。`,
+    cBusy: '检测服务正忙，过十几秒再试。',
+    cTimeout: '这个网站一分钟内没测完。检测还在后台继续，过一两分钟再点一次“检测”，会直接给出结果。',
+    cExpired: '登录已经过期。刷新页面，重新登录后再试。',
+    cService: '检测服务出了点问题，稍后再试。',
+    cUnreachable: '连不上检测服务，稍后再试。',
     listTitle: n => `已添加 ${n} / ${MAX} 个`,
     keptTitle: n => `你之前添加的 ${n} 个域名`,
     listNote: '检测功能上线后，结果会显示在每个域名旁边。',
@@ -51,6 +74,7 @@ const TEXT = {
     langLabel: 'Language',
     title: 'My domains',
     lede: 'Invite-only beta. You can sign in and add domains now. Automatic checks and email alerts are still being built.',
+    ledeCheck: 'Invite-only beta. You can check any website on the spot and add your own domains to a list. Scheduled checks and email alerts are still being built.',
     loading: 'Checking sign-in…',
     broken: 'The page did not load completely. Try reloading it.',
     signIn: 'Sign in with GitHub',
@@ -62,6 +86,23 @@ const TEXT = {
     askInvite: 'To join the beta, send the email address above to the person who invited you, ask them to add it, then reload this page.',
     addLabel: 'Add a domain',
     addButton: 'Add',
+    checkOrAddLabel: 'Check or add a domain',
+    checkButton: 'Check',
+    addToList: 'Add to list',
+    checking: host => `Checking ${host}…`,
+    checkingSlow: host => `Checking ${host}… The check service sleeps when idle, and waking it can take half a minute.`,
+    fresh: 'Measured just now.',
+    cachedNote: m => m < 1 ? 'This result is less than a minute old. The same website is not measured again within ten minutes.' : `This result is ${m} ${m === 1 ? 'minute' : 'minutes'} old. The same website is not measured again within ten minutes.`,
+    listNoteCheck: 'Select "Check" next to a domain to measure it now. Results will appear next to each domain once scheduled checks go live.',
+    checkNote: 'Checks are done by the check service: the domain you enter is sent to it, and it logs which account checked which domain and when, to investigate problems and prevent abuse.',
+    cNotPublic: 'This domain does not point to a public address, so it cannot be checked.',
+    cPort: 'This website sends visitors to a port other than 443. The check service does not connect to other ports.',
+    cRate: n => n > 90 ? `Too many checks. Try again in ${Math.ceil(n / 60)} minutes.` : `Too many checks. Try again in ${n} seconds.`,
+    cBusy: 'The check service is busy. Try again in a few seconds.',
+    cTimeout: 'This website was not finished within a minute. The check continues in the background. Select "Check" again in a minute or two to get the result.',
+    cExpired: 'Your sign-in has expired. Reload the page and sign in again.',
+    cService: 'The check service had a problem. Try again shortly.',
+    cUnreachable: 'Could not reach the check service. Try again shortly.',
     listTitle: n => `${n} of ${MAX} added`,
     keptTitle: n => `The ${n} ${n === 1 ? 'domain' : 'domains'} you added earlier`,
     listNote: 'Results will appear next to each domain once checks go live.',
@@ -98,22 +139,13 @@ const S = {
   domains: [],       // [{id, host, created_at}]
   busy: false,       // 正在等服务器，按钮先不能点
   status: null,      // 页面顶上的一句话：{key, bad}
-  fieldMsg: null,    // 输入框下面的提示（TEXT 里的键）
+  fieldMsg: null,    // 输入框下面的提示：TEXT 里的键，或者 {key, arg}（那一条文字要带一个数）
   confirming: null,  // 正在等“确认移除”的那一行的 id
+  checking: null,    // 正在检测的域名；没在检测是 null
+  slow: false,       // 这次检测等得有点久了
+  result: null,      // 最近一次检测的结果：{data, cached, age}
 };
 let t = TEXT[S.lang];
-
-function el(tag, attrs, ...kids) {
-  const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs || {})) {
-    if (v == null || v === false) continue;
-    if (k === 'class') node.className = v;
-    else if (k === 'text') node.textContent = v;
-    else node.setAttribute(k, v === true ? '' : v);
-  }
-  node.append(...kids.flat(Infinity).filter(kid => kid != null && kid !== false));
-  return node;
-}
 
 // 把用户输入的东西变成一个主机名：去掉 https://、路径、端口，中文域名转成 xn-- 的写法。不是公网域名就返回 null。
 function toHost(input) {
@@ -136,6 +168,12 @@ function problem(error) {
   if (!code || /fetch|network/i.test((error && error.message) || '')) return 'network';
   return 'failed';
 }
+
+// 检测服务报的错（短代号）对应哪一条文字
+const CHECK_ERRORS = {
+  bad_host: 'badHost', not_public: 'cNotPublic', port: 'cPort', rate_limited: 'cRate', busy: 'cBusy', timeout: 'cTimeout',
+  unauthorized: 'cExpired', not_invited: 'denied', unreachable: 'cUnreachable',
+};
 
 // ---------- 和 Supabase 通信 ----------
 
@@ -176,6 +214,8 @@ async function load() {
   Object.assign(S, { ready: true, user, invited, domains });
   if (trouble) S.status = { key: problem(trouble) === 'network' ? 'network' : 'failed', bad: true };
   else if (user) S.status = null;
+  if (!user || !invited) forgetCheck();
+  else wake();
   render();
 }
 
@@ -198,8 +238,20 @@ async function signOut() {
   await load();
 }
 
-async function addDomain(event) {
+// 表单里有两个按钮：“检测”和“加到列表”。在输入框里按回车，算按了排在前面的那个
+function submitted(event) {
   event.preventDefault();
+  const button = event.submitter || $('check-button') || $('add-button');
+  if (button.id === 'check-button') {
+    const host = toHost($('host').value);
+    if (!host) { S.fieldMsg = 'badHost'; render(); return; }
+    check(host);
+  } else {
+    addDomain();
+  }
+}
+
+async function addDomain() {
   const host = toHost($('host').value);
   const early = !host ? 'badHost' : S.domains.some(d => d.host === host) ? 'duplicate' : S.domains.length >= MAX ? 'limit' : null;
   if (early) { S.fieldMsg = early; render(); return; }
@@ -239,6 +291,71 @@ async function removeDomain(id) {
   render();
 }
 
+// ---------- 检测一个网站 ----------
+
+let checkTurn = 0;  // 第几次检测：慢的那次回来时如果已经点了新的一次，就作废
+let woken = false;
+
+// 检测服务闲着的时候会休眠。登录的人一进来就先碰它一下，等他输完域名，服务多半已经醒了
+function wake() {
+  if (!API || woken) return;
+  woken = true;
+  fetch(API + '/healthz').catch(() => { /* 叫不醒也没关系，真检测的时候再说 */ });
+}
+
+function forgetCheck() {
+  checkTurn++;
+  Object.assign(S, { checking: null, slow: false, result: null });
+}
+
+// from：是列表里哪个按钮点的（选择器）。页面重画时那个按钮会换成新的，焦点会丢，测完把焦点还给它
+async function check(host, from) {
+  const mine = ++checkTurn;
+  Object.assign(S, { checking: host, slow: false, result: null, fieldMsg: null });
+  render();
+  $('check-status').scrollIntoView({ block: 'nearest' });
+  const slow = setTimeout(() => { if (mine === checkTurn) { S.slow = true; render(); } }, SLOW_AFTER);
+  const abort = new AbortController();
+  const giveUp = setTimeout(() => abort.abort(), CHECK_TIMEOUT);
+  let result = null, error = null, retry = 0;
+  try {
+    const { data } = await client.auth.getSession();  // 令牌快过期时，这个库会先换一个新的
+    const token = data && data.session && data.session.access_token;
+    if (!token) {
+      error = 'unauthorized';
+    } else {
+      const reply = await fetch(API + '/v1/check', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
+        body: JSON.stringify({ host }),
+        signal: abort.signal,
+      });
+      const body = await reply.json().catch(() => null);
+      if (reply.ok && body && body.ok && body.result && typeof body.result.s === 'number') {
+        result = { data: body.result, cached: body.cached === true, age: Number(body.age) || 0 };
+      } else {
+        error = (body && typeof body.error === 'string' && body.error) || 'failed';
+        retry = (body && Number(body.retry_after)) || 0;
+      }
+    }
+  } catch (e) {
+    console.error(e);
+    error = abort.signal.aborted ? 'timeout' : 'unreachable';
+  }
+  clearTimeout(slow);
+  clearTimeout(giveUp);
+  if (mine !== checkTurn) return;
+  Object.assign(S, { checking: null, slow: false, result });
+  if (error) {
+    const key = CHECK_ERRORS[error] || 'cService';
+    S.fieldMsg = key === 'cRate' ? { key, arg: Math.max(1, Math.round(retry)) } : key;
+  }
+  render();
+  const back = from && document.activeElement === document.body ? document.querySelector(from) : null;
+  if (back) back.focus({ preventScroll: true });
+  (error ? $('add-msg') : $('result')).scrollIntoView({ block: 'nearest' });
+}
+
 // ---------- 画页面 ----------
 
 function render() {
@@ -246,6 +363,9 @@ function render() {
   document.documentElement.lang = S.lang === 'zh' ? 'zh-CN' : 'en';
   document.title = t.pageTitle;
   document.querySelectorAll('[data-t]').forEach(n => { n.textContent = t[n.dataset.t]; });
+  $('lede').textContent = API ? t.ledeCheck : t.lede;
+  $('host-label').textContent = API ? t.checkOrAddLabel : t.addLabel;
+  $('add-button').textContent = API ? t.addToList : t.addButton;
   document.querySelectorAll('[data-t-aria]').forEach(n => n.setAttribute('aria-label', t[n.dataset.tAria]));
   document.querySelectorAll('[data-lang]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.lang === S.lang)));
 
@@ -255,6 +375,9 @@ function render() {
   $('s-out').hidden = !(client && S.ready && !S.user);
   $('s-in').hidden = !(S.ready && S.user);
   for (const id of ['sign-in', 'sign-out', 'add-button']) $(id).disabled = S.busy;
+  if (API) $('check-button').disabled = S.busy || !!S.checking;
+  $('check-note').hidden = !API;
+  renderCheck();  // 退出登录后也要画一遍：把上一个人的检测结果从页面里拿掉
   if (!S.user) return;
 
   const email = S.user.email || '';
@@ -263,12 +386,29 @@ function render() {
   $('not-invited').hidden = S.invited;
   $('not-invited-text').textContent = t.notInvited(email);
   $('add').hidden = !S.invited;
-  $('add-msg').textContent = S.fieldMsg ? t[S.fieldMsg] : '';
+  const msg = S.fieldMsg;
+  $('add-msg').textContent = !msg ? '' : typeof msg === 'string' ? t[msg] : t[msg.key](msg.arg);
   $('list-title').hidden = !(S.invited || n);
   $('list-title').textContent = S.invited ? t.listTitle(n) : t.keptTitle(n);
   $('list-note').hidden = !(S.invited && n);
-  $('list-note').textContent = t.listNote;
+  $('list-note').textContent = API ? t.listNoteCheck : t.listNote;
   $('domains').replaceChildren(...(n ? S.domains.map(row) : S.invited ? [el('li', { class: 'empty', text: t.empty })] : []));
+}
+
+// 检测的进度和结果：一句话（正在测、刚测完、这是几分钟前的结果），下面是结果卡片
+function renderCheck() {
+  const status = $('check-status'), box = $('result'), r = S.result;
+  const words = S.checking ? (S.slow ? t.checkingSlow : t.checking)(S.checking)
+    : r ? (r.cached ? t.cachedNote(Math.floor(r.age / 60)) : t.fresh) : '';
+  status.textContent = words;
+  status.hidden = !words;
+  box.hidden = !r;
+  if (!r) { box.replaceChildren(); return; }
+  const s = r.data, d = PQDetail.TEXT[S.lang];
+  const meta = [d.st[s.s], s.sh ? d.measuredAt(s.sh) : ''].filter(Boolean).join(S.lang === 'zh' ? '，' : ', ');
+  box.replaceChildren(
+    el('div', { class: 'r-head' }, el('h2', { class: 'r-host', id: 'result-host', text: s.h }), el('p', { class: 'r-meta', text: meta })),
+    el('div', { class: 'd-body' }, PQDetail.body(s, S.lang)));
 }
 
 function row(d) {
@@ -276,10 +416,16 @@ function row(d) {
   const button = el('button', { type: 'button', class: 'quiet', 'data-remove': d.id, text: confirming ? t.confirmRemove : t.remove });
   button.disabled = S.busy;
   button.addEventListener('click', () => (confirming ? removeDomain(d.id) : askRemove(d.id)));
+  let again = null;
+  if (API && S.invited && toHost(d.host) === d.host) {  // 列表里的域名本来就过了数据库的规则；再核对一遍，只把规范的写法交给检测服务
+    again = el('button', { type: 'button', class: 'quiet', 'data-check': d.id, text: t.checkButton });
+    again.disabled = S.busy || !!S.checking;
+    again.addEventListener('click', () => check(d.host, `[data-check="${CSS.escape(String(d.id))}"]`));
+  }
   return el('li', {},
     el('span', { class: 'd-name', text: d.host }),
     el('span', { class: 'd-date', text: t.added(String(d.created_at).slice(0, 10)) }),
-    button);
+    again, button);
 }
 
 // ---------- 接上事件 ----------
@@ -291,9 +437,15 @@ document.querySelectorAll('[data-lang]').forEach(b => b.addEventListener('click'
 }));
 $('sign-in').addEventListener('click', signIn);
 $('sign-out').addEventListener('click', signOut);
-$('add').addEventListener('submit', addDomain);
+$('add').addEventListener('submit', submitted);
 $('host').addEventListener('input', () => { if (S.fieldMsg) { S.fieldMsg = null; render(); } });
 
+if (API) {
+  $('check-button').hidden = false;
+  $('add-button').className = 'second';  // “检测”是主要的那个按钮
+} else {
+  $('check-button').remove();  // 留着的话，在输入框里按回车会算成按了它
+}
 render();
 if (client) {
   // 登录、退出、从 GitHub 回来，这个库都会通知一声；收到就重新读一遍。

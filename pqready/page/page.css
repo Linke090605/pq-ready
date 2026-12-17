@@ -569,7 +569,7 @@ dialog::backdrop { background: rgba(6, 22, 46, 0.58); }
 .d-score { display: flex; align-items: center; gap: 12px; margin: 0 0 14px; }
 .d-score .chip { width: 34px; height: 34px; border-radius: 7px; font-size: 1.25rem; }
 .d-score b { font: 700 1.5rem/1 var(--font-din); }
-.d-score span { color: var(--ink-2); }
+.d-score span:not(.chip) { color: var(--ink-2); }  /* “/ 100 分”那几个字；等级那一格的字色由 .gA–.gD 定 */
 
 .checks { width: 100%; border-collapse: collapse; font-size: 0.9375rem; }
 .checks td { padding: 8px 0; border-bottom: 1px solid var(--line); vertical-align: top; }

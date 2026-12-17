@@ -169,7 +169,8 @@ def _fetch_at(scheme: str, host: str, port: int, path: str, timeout: float, fami
         sock.close()
 
 
-def _fetch(scheme: str, host: str, port: int, path: str, timeout: float, small_hello: bool = False, max_tls12: bool = False) -> Page:
+def _fetch(scheme: str, host: str, port: int, path: str, timeout: float, small_hello: bool = False, max_tls12: bool = False,
+           guard=None) -> Page:
     """发一个 GET，只读响应头。一个域名有好几个地址时按顺序试，返回第一个连得上、握得上手的。
 
     - 某个地址 TCP 就连不上：换下一个（系统自带的连接函数也是这么做的）。
@@ -177,11 +178,17 @@ def _fetch(scheme: str, host: str, port: int, path: str, timeout: float, small_h
       实测 www.kuaishou.com：域名有 4 个地址，同一个 ClientHello 有时握得上，有时连上了却等不到回应。
     - 对方回了 alert 明确拒绝：直接抛 ssl.SSLError，不换地址。
     全部地址都不行：有握手没回应的就抛 NoAnswer，否则抛最后一个连接错误。
+
+    guard 是检测服务用的安全检查（见 guard.py）：解析出的地址先交给它核对，它返回真正可以去连的那些；
+    不允许连的，它会抛异常，这里不接。
     """
     skipped: list[str] = []
     no_answer: NoAnswer | None = None
     last: OSError | None = None
-    for family, sockaddr in _addresses(host, port):
+    addresses = _addresses(host, port)
+    if guard is not None:
+        addresses = guard(host, port, addresses)
+    for family, sockaddr in addresses:
         try:
             page = _fetch_at(scheme, host, port, path, timeout, family, sockaddr, small_hello, max_tls12)
         except NoAnswer as e:
@@ -207,14 +214,17 @@ def _cname(host: str) -> str:
         return ""
 
 
-def visit(host: str, port: int = 443, timeout: float = 10.0) -> Visit:
+def visit(host: str, port: int = 443, timeout: float = 10.0, guard=None) -> Visit:
     """访问 https://host/，在 X 和 www.X 之间找到主站，返回最后一个 TLS 握手成功的主机。
 
     - X 跳到 www.X（或者反过来）：跟过去。跳去别的主机名：不跟，记在 redirect 里。
     - X 解析不了，或者 X 既不给页面也不跳转（没有 HTTP 回应、4xx、5xx）：看一眼 www.X。
       www.X 能正常给出页面，主站就是它；它也不行、或者只是跳回 X，就还是 X。
     - 握手时对方不回应：先换这个域名的其他地址（见 _fetch），都不行再换成只带传统组的小 ClientHello 试一次（small_hello）。
+
+    guard：检测服务用的安全检查，每一跳连接之前都会过一遍（见 _fetch 和 guard.py）。它抛的异常这里不接，整次访问作废。
     """
+    checked = {"guard": guard} if guard is not None else {}
     host = host.lower()
     bare = port == 443 and _is_bare(host)  # 清单里写的是不带 www 的域名
     result: Visit | None = None
@@ -231,7 +241,7 @@ def visit(host: str, port: int = 443, timeout: float = 10.0) -> Visit:
             break
         seen.add((scheme, h, p, path, small))
         try:
-            page = _fetch(scheme, h, p, path, timeout, small)
+            page = _fetch(scheme, h, p, path, timeout, small, **checked)
         except (OSError, http.client.HTTPException) as e:
             if isinstance(e, NoAnswer) and not small:
                 small = True  # 对方不回应：可能是处理不了带后量子密钥的大 ClientHello，换小的重试这一跳

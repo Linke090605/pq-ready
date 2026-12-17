@@ -27,12 +27,13 @@ from pathlib import Path
 from . import score
 
 REPO = "https://github.com/Linke090605/pq-ready"
+SITE_ORIGIN = "https://linke090605.github.io"  # 公开网页放在这个地址下；检测服务默认只接受从这里的网页发来的请求
 PAGE = Path(__file__).parent / "page"  # page.html、page.css、page.js
 MIN_PLATFORM_SITES = 3  # 网站数不到这个数的平台并成“其他平台”（和 report.py 一致）
 MAX_CHANGE_SCANS = 26  # 变化记录只留最近这么多次扫描的
 MAX_POINTS = [50, 20, 20, 10]  # 四项各自的满分：后量子密钥交换、TLS 1.3、证书有效期、证书密钥
 
-CONFIG_FILE = "site.config.json"  # 监控服务的配置：Supabase 项目地址和公开密钥
+CONFIG_FILE = "site.config.json"  # 监控服务的配置：Supabase 项目地址和公开密钥，检测服务部署好之后再加上它的地址
 # “我的域名”那一页用 Supabase 官方的浏览器库和数据库通信。库文件放在仓库里，不从别的网站加载；
 # 这里登记它的校验值，文件被改过就不生成网页。
 VENDOR = PAGE / "vendor" / "supabase-js-2.120.1.min.js"
@@ -171,11 +172,14 @@ def platforms(rows: list[dict]) -> list[dict]:
     return out
 
 
-def _site(row: dict, cat_index: dict, plat_index: dict) -> dict:
-    """一个网站在网页里的那条记录。空的字段不写，省地方。"""
+def site_fields(row: dict) -> dict:
+    """一个网站的检测结果里可以公开的那些字段。空的字段不写，省地方。
+
+    公开网页里每个网站的记录用它；检测服务返回给“我的域名”那一页的也是这一份，两边显示的东西才对得上。
+    连的是哪个 IP 不在里面。
+    """
     s = state(row)
-    plat = row["cdn"] if row["cdn"] in plat_index else ("_other" if row["cdn"] else "_unknown")
-    e = {"h": row["host"], "c": cat_index[row["category"]], "p": plat_index[plat], "pn": row["cdn"], "s": s}
+    e = {"h": row["host"], "pn": row["cdn"], "s": s}
     if row["scanned_host"] and row["scanned_host"] != row["host"]:
         e["sh"] = row["scanned_host"]
     error = _clip(row["error"], 200)
@@ -195,8 +199,15 @@ def _site(row: dict, cat_index: dict, plat_index: dict) -> dict:
         "rd": _clip(row["redirect"], 80), "th": row["tls13_how"], "ph": row["pq_how"], "hello": row["pq_hello"],
         "skip": len(row["ip_skipped"].split()),  # 只放个数，不放地址
     })
-    keep_zero = ("c", "p", "s", "sc", "left")  # 这几项的 0 是有意义的，别当成空的丢掉
+    keep_zero = ("s", "sc", "left")  # 这几项的 0 是有意义的，别当成空的丢掉
     return {k: v for k, v in e.items() if not (v in ("", None) or (v == 0 and k not in keep_zero))}
+
+
+def _site(row: dict, cat_index: dict, plat_index: dict) -> dict:
+    """一个网站在公开网页里的那条记录：公开的字段，加上它属于第几个类别、第几个平台。"""
+    plat = row["cdn"] if row["cdn"] in plat_index else ("_other" if row["cdn"] else "_unknown")
+    e = site_fields(row)
+    return {"h": e.pop("h"), "c": cat_index[row["category"]], "p": plat_index[plat], **e}
 
 
 def trend_point(date: str, rows: list[dict]) -> dict | None:
@@ -300,9 +311,13 @@ def render(data: dict) -> str:
     """把数据、样式、脚本填进模板。只有这一份样式和这一份脚本能在页面里生效（内容安全策略按它们的哈希放行）。"""
     html = (PAGE / "page.html").read_text(encoding="utf-8")
     css = (PAGE / "page.css").read_text(encoding="utf-8")
+    detail = (PAGE / "detail.js").read_text(encoding="utf-8")  # 检测结果怎么显示：和“我的域名”那一页共用
     js = (PAGE / "page.js").read_text(encoding="utf-8")
-    csp = f"default-src 'none'; script-src {_hash(js)}; style-src {_hash(css)}; img-src data:; base-uri 'none'; form-action 'none'"
-    for mark, text in (("__CSP__", csp), ("__CSS__", css), ("__JS__", js)):
+    csp = (
+        f"default-src 'none'; script-src {_hash(detail)} {_hash(js)}; style-src {_hash(css)}; img-src data:; "
+        "base-uri 'none'; form-action 'none'"
+    )
+    for mark, text in (("__CSP__", csp), ("__CSS__", css), ("__DETAIL__", detail), ("__JS__", js)):
         html = html.replace(mark, text, 1)
     return html.replace("__DATA__", _embed(data), 1)  # 数据最后填：里面就算出现上面那些记号也不会被替换
 
@@ -329,17 +344,13 @@ def _key_kind(key: str) -> str:
     return "unknown"
 
 
-def read_config(path: str) -> dict:
-    """读监控服务的配置。地址格式不对、密钥认不出来、或者放的是服务端密钥，都报 ConfigError。"""
-    try:
-        with open(path, encoding="utf-8") as f:
-            raw = json.load(f)
-    except (OSError, ValueError) as e:
-        raise ConfigError(f"{path} 读不了：{e}") from None
-    if not isinstance(raw, dict):
-        raise ConfigError(f"{path} 里应该是一个 JSON 对象。")
-    url = str(raw.get("supabase_url", "")).strip().rstrip("/")
-    key = str(raw.get("supabase_key", "")).strip()
+def check_supabase(url, key) -> tuple[str, str]:
+    """核对 Supabase 的项目地址和密钥，返回整理好的 (地址, 密钥)。
+
+    地址格式不对、密钥认不出来、或者给的是服务端密钥，都报 ConfigError。网页和检测服务都只用公开的那种密钥。
+    """
+    url = str(url or "").strip().rstrip("/")
+    key = str(key or "").strip()
     if not re.fullmatch(r"https://[a-z0-9]{8,40}\.supabase\.co", url):
         raise ConfigError("supabase_url 应该长这样：https://abcdefghijklmnop.supabase.co")
     kind = _key_kind(key)
@@ -350,24 +361,51 @@ def read_config(path: str) -> dict:
         )
     if kind != "public":
         raise ConfigError("认不出 supabase_key：应该是 sb_publishable_ 开头的 publishable key。")
-    return {"url": url, "key": key}
+    return url, key
+
+
+def read_config(path: str) -> dict:
+    """读监控服务的配置，返回 {"url", "key"}；填了检测服务的地址（api_url）就再带上 "api"。有问题报 ConfigError。"""
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, ValueError) as e:
+        raise ConfigError(f"{path} 读不了：{e}") from None
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{path} 里应该是一个 JSON 对象。")
+    url, key = check_supabase(raw.get("supabase_url"), raw.get("supabase_key"))
+    config = {"url": url, "key": key}
+    api = str(raw.get("api_url") or "").strip().rstrip("/")
+    if api:
+        label = r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
+        if len(api) > 261 or not re.fullmatch(rf"https://{label}(\.{label})+", api):
+            raise ConfigError("api_url 应该长这样：https://pq-ready.example.azurecontainerapps.io（https 开头，后面只有主机名，不带路径和端口）")
+        config["api"] = api
+    return config
 
 
 def render_app(config: dict) -> str:
-    """“我的域名”那一页。和公开网页一样是一个文件，只放行自带的脚本和样式；另外只允许它连这一个 Supabase 项目。"""
+    """“我的域名”那一页。和公开网页一样是一个文件，只放行自带的脚本和样式；
+    另外只允许它连这一个 Supabase 项目，配置里填了检测服务的话再加上检测服务。"""
     html = (PAGE / "app.html").read_text(encoding="utf-8")
     css = (PAGE / "page.css").read_text(encoding="utf-8") + (PAGE / "app.css").read_text(encoding="utf-8")
     vendor = VENDOR.read_text(encoding="utf-8")
+    detail = (PAGE / "detail.js").read_text(encoding="utf-8")
     js = (PAGE / "app.js").read_text(encoding="utf-8")
     if hashlib.sha256(vendor.encode("utf-8")).hexdigest() != VENDOR_SHA256:
         raise ConfigError(f"{VENDOR.name} 和登记的校验值对不上：文件被改过，或者没下载完整。")
+    api = config.get("api")
+    connect = config["url"] + (f" {api}" if api else "")
     csp = (
-        f"default-src 'none'; script-src {_hash(vendor)} {_hash(js)}; style-src {_hash(css)}; img-src data:; "
-        f"connect-src {config['url']}; base-uri 'none'; form-action 'none'"
+        f"default-src 'none'; script-src {_hash(vendor)} {_hash(detail)} {_hash(js)}; style-src {_hash(css)}; img-src data:; "
+        f"connect-src {connect}; base-uri 'none'; form-action 'none'"
     )
-    for mark, text in (("__CSP__", csp), ("__CSS__", css), ("__VENDOR__", vendor), ("__JS__", js)):
+    for mark, text in (("__CSP__", csp), ("__CSS__", css), ("__VENDOR__", vendor), ("__DETAIL__", detail), ("__JS__", js)):
         html = html.replace(mark, text, 1)
-    return html.replace("__DATA__", _embed({"url": config["url"], "key": config["key"], "repo": REPO}), 1)
+    data = {"url": config["url"], "key": config["key"], "repo": REPO}
+    if api:
+        data["api"] = api  # 没填检测服务的地址，页面上就不出现“检测一个网站”
+    return html.replace("__DATA__", _embed(data), 1)
 
 
 def build(results: str | None, outdir: str, history: str | None = None, automated: bool | None = None,

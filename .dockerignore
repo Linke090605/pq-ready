@@ -1,0 +1,9 @@
+# 镜像里只放检测服务用得着的东西：先全部排除，再把要的放回来
+*
+!pqready
+!pqready/**
+!gunicorn.conf.py
+!requirements-server.txt
+!site.config.json
+**/__pycache__
+**/*.pyc

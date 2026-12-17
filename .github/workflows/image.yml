@@ -1,0 +1,130 @@
+# 检测服务的容器镜像：先跑全套测试，再构建镜像、试运行，最后推到 GitHub 的容器仓库（ghcr.io）。
+#
+# 什么时候跑：
+#   - 往 master 推送，并且改到了代码、测试、镜像或数据库规则
+#   - 在 GitHub 网页的 Actions 页面手动点 "Run workflow"
+#
+# 这里只做“构建、测试、发布这个项目”。检测服务本身不在 GitHub Actions 里跑（GitHub 的条款不允许
+# 拿 Actions 当服务器用），它部署在 Azure Container Apps，从 ghcr.io 拉这里发布的镜像。
+#
+# 两个任务：
+#   test   在和镜像同一个底子的容器里跑 pytest：这里有 OpenSSL 3.5 和 PostgreSQL，平时在自己电脑上被跳过的测试也都会跑
+#   image  构建镜像 → 启动它、访问几个地址、真的检测一个网站 → 都没问题才推送
+
+name: Check service image
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "pqready/**"
+      - "tests/**"
+      - "supabase/**"
+      - "Dockerfile"
+      - ".dockerignore"
+      - "gunicorn.conf.py"
+      - "requirements*.txt"
+      - "site.config.json"
+      - ".github/workflows/image.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/linke090605/pq-ready  # 镜像名必须全小写
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    container: python:3.14-slim-trixie  # Debian 13 自带 OpenSSL 3.5
+    timeout-minutes: 20
+    env:
+      PQREADY_OPENSSL: /usr/bin/openssl
+    steps:
+      - name: Install git, OpenSSL and PostgreSQL
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git openssl ca-certificates postgresql
+
+      - uses: actions/checkout@v7
+
+      - name: Install Python packages
+        run: pip install --no-cache-dir -r requirements.txt
+
+      - name: Start the local TLS test servers
+        run: |
+          bash tests/local_servers.sh > servers.log 2>&1 &
+          sleep 3
+          cat servers.log
+
+      - name: Tests
+        run: python -m pytest -q -rs
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write  # 往 ghcr.io 推镜像
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: pq-ready:test
+
+      - name: Try it
+        run: |
+          set -eu
+          test "$(docker run --rm pq-ready:test id -u)" = "10001"
+          docker run -d --name svc -p 8080:8080 pq-ready:test
+          trap 'echo "--- service log ---"; docker logs svc || true' EXIT  # 哪一步没过，都把服务的日志打出来
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/healthz > health.json; then break; fi
+            sleep 1
+          done
+          cat health.json; echo
+          grep -Eq '"openssl":"OpenSSL (3\.[5-9]|[4-9])' health.json
+          # 没带登录令牌：401。别的网站发来的：403
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"host":"example.com"}' http://127.0.0.1:8080/v1/check)" = "401"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Origin: https://evil.example' -H 'Content-Type: application/json' -d '{"host":"example.com"}' http://127.0.0.1:8080/v1/check)" = "403"
+          # 用镜像里的 OpenSSL 真的检测一个网站，走的是检测服务那条“只连公网地址”的路
+          docker run --rm pq-ready:test python -c "
+          from pqready import service
+          r = service.public_result(service.check_host('www.cloudflare.com'))
+          print(r)
+          assert r['s'] == 0 and r['g'] in 'AB', r
+          "
+
+      - name: Log in to ghcr.io
+        if: github.ref == 'refs/heads/master'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push
+        if: github.ref == 'refs/heads/master'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.description=PQ-Ready check service

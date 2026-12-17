@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from pqready import report, site
+from pqready import guard, report, site
 from pqready.__main__ import main
 from pqready.scan import COLUMNS
 
@@ -248,7 +248,7 @@ def test_render_cannot_be_broken_by_scanned_strings(tmp_path):
     html = site.render(data)
 
     assert HOSTILE not in html and "<img" not in html and "<b>" not in html
-    assert html.count("<script") == 2 and html.count("</script>") == 2  # 一个放数据，一个放脚本，数据里的标签进不来
+    assert html.count("<script") == 3 and html.count("</script>") == 3  # 数据、共用的结果显示、页面脚本；数据里的标签进不来
     assert " " not in html
     back = embedded(html)
     assert back == json.loads(json.dumps(data))  # 转义只是为了安全，读回来一个字不差
@@ -261,8 +261,12 @@ def test_content_security_policy_matches_the_page(tmp_path):
     csp = re.search(r'http-equiv="Content-Security-Policy" content="([^"]+)"', html).group(1)
     script = re.findall(r"<script>(.*?)</script>", html, re.S)
     style = re.findall(r"<style>(.*?)</style>", html, re.S)
-    assert len(script) == 1 and len(style) == 1
-    assert csp == f"default-src 'none'; script-src {sha256(script[0])}; style-src {sha256(style[0])}; img-src data:; base-uri 'none'; form-action 'none'"
+    assert len(script) == 2 and len(style) == 1  # 共用的结果显示（detail.js），然后是页面自己的脚本
+    assert script == [(site.PAGE / "detail.js").read_text(encoding="utf-8"), (site.PAGE / "page.js").read_text(encoding="utf-8")]
+    assert csp == (
+        f"default-src 'none'; script-src {sha256(script[0])} {sha256(script[1])}; style-src {sha256(style[0])}; img-src data:; "
+        "base-uri 'none'; form-action 'none'"
+    )
     assert "unsafe-inline" not in csp and "unsafe-eval" not in csp
 
 
@@ -275,14 +279,15 @@ def test_page_loads_nothing_from_outside(tmp_path):
 
 def test_page_files_are_safe_to_assemble():
     js = (site.PAGE / "page.js").read_text(encoding="utf-8")
+    detail = (site.PAGE / "detail.js").read_text(encoding="utf-8")
     css = (site.PAGE / "page.css").read_text(encoding="utf-8")
     html = (site.PAGE / "page.html").read_text(encoding="utf-8")
-    for mark in ("__CSP__", "__CSS__", "__JS__", "__DATA__"):
-        assert mark not in js and mark not in css and html.count(mark) == 1
-    assert "</script" not in js.lower() and "</style" not in css.lower()
+    for mark in ("__CSP__", "__CSS__", "__DETAIL__", "__JS__", "__DATA__"):
+        assert mark not in js and mark not in detail and mark not in css and html.count(mark) == 1
+    assert "</script" not in js.lower() and "</script" not in detail.lower() and "</style" not in css.lower()
     # 脚本里不许出现能把字符串当 HTML 或代码执行的写法
     for banned in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", "setAttribute('style'", 'setAttribute("style"'):
-        assert banned not in js, banned
+        assert banned not in js and banned not in detail, banned
 
 
 def test_both_languages_have_the_same_texts():
@@ -291,7 +296,25 @@ def test_both_languages_have_the_same_texts():
     zh = js[js.index("  zh: {"):js.index("  en: {")]
     en = js[js.index("  en: {"):js.index("// ---------- 状态")]
     keys = lambda block: re.findall(r"^    (\w+):", block, re.M)
-    assert keys(zh) == keys(en) and len(keys(zh)) > 50
+    assert keys(zh) == keys(en) and len(keys(zh)) > 45
+
+
+def text_keys(name, end):
+    """一个脚本里中文、英文两份文字各有哪些键（每行开头的那个）。"""
+    js = (site.PAGE / name).read_text(encoding="utf-8")
+    zh = js[js.index("  zh: {"):js.index("  en: {")]
+    en = js[js.index("  en: {"):js.index(end)]
+    keys = lambda block: re.findall(r"^    (\w+):", block, re.M)
+    return keys(zh), keys(en)
+
+
+def test_shared_result_texts_exist_in_both_languages_and_only_once():
+    """检测结果用到的词只在 detail.js 里有一份：两个页面的脚本里不能再各写一份，不然改了一边另一边对不上。"""
+    zh, en = text_keys("detail.js", "const MAX")
+    assert zh == en and len(zh) >= 18
+    for name, end in (("page.js", "// ---------- 状态"), ("app.js", "// ---------- 状态")):
+        own, _ = text_keys(name, end)
+        assert not set(own) & set(zh), (name, set(own) & set(zh))
 
 
 def test_site_module_needs_only_the_standard_library():
@@ -439,16 +462,59 @@ def test_app_page_runs_only_its_own_code_and_talks_only_to_the_project():
     csp = re.search(r'http-equiv="Content-Security-Policy" content="([^"]+)"', html).group(1)
     scripts = re.findall(r"<script>(.*?)</script>", html, re.S)
     styles = re.findall(r"<style>(.*?)</style>", html, re.S)
-    assert len(scripts) == 2 and len(styles) == 1 and html.count("<script") == 3  # 库、页面脚本，再加一个放配置的
+    assert len(scripts) == 3 and len(styles) == 1 and html.count("<script") == 4  # 库、共用的结果显示、页面脚本，再加一个放配置的
     assert csp == (
-        f"default-src 'none'; script-src {sha256(scripts[0])} {sha256(scripts[1])}; style-src {sha256(styles[0])}; img-src data:; "
-        "connect-src https://abcdefghijklmnopqrst.supabase.co; base-uri 'none'; form-action 'none'"
+        f"default-src 'none'; script-src {sha256(scripts[0])} {sha256(scripts[1])} {sha256(scripts[2])}; style-src {sha256(styles[0])}; "
+        "img-src data:; connect-src https://abcdefghijklmnopqrst.supabase.co; base-uri 'none'; form-action 'none'"
     )
     assert "unsafe" not in csp and "*" not in csp
     assert scripts[0] == site.VENDOR.read_text(encoding="utf-8")
+    assert scripts[1] == (site.PAGE / "detail.js").read_text(encoding="utf-8") and scripts[2] == (site.PAGE / "app.js").read_text(encoding="utf-8")
     outside = re.findall(r"""(?:src|href)\s*=\s*["']?((?:https?:)?//[^"' >]*)""", html.split("<script>")[0])
     assert outside == []  # 页面本身不引用任何外部文件
     assert not re.search(r"\sstyle\s*=", html.split("<script>")[0])
+
+
+API = "https://pq-ready.kindsea-12ab34cd.eastus.azurecontainerapps.io"
+
+
+def test_the_check_service_is_the_only_other_place_the_app_page_may_talk_to(tmp_path):
+    """配置里填了检测服务的地址：页面多放行这一个地址，并把地址交给脚本。没填就和以前一样。"""
+    config = site.read_config(write_config(tmp_path, api_url=API + "/"))
+    assert config == {"url": CONFIG["supabase_url"], "key": CONFIG["supabase_key"], "api": API}
+    html = site.render_app(config)
+    csp = re.search(r'http-equiv="Content-Security-Policy" content="([^"]+)"', html).group(1)
+    assert f"connect-src https://abcdefghijklmnopqrst.supabase.co {API};" in csp and "*" not in csp and "unsafe" not in csp
+    embedded_config = json.loads(re.search(r'<script type="application/json" id="pq-config">(.*?)</script>', html, re.S).group(1))
+    assert embedded_config == {"url": CONFIG["supabase_url"], "key": CONFIG["supabase_key"], "repo": site.REPO, "api": API}
+
+    for nothing in ("", None, "   "):
+        plain = site.read_config(write_config(tmp_path, api_url=nothing))
+        assert "api" not in plain and API not in site.render_app(plain) and '"api"' not in site.render_app(plain).split("<script>")[0]
+
+
+@pytest.mark.parametrize("api_url", [
+    "http://api.example.org", "api.example.org", "//api.example.org", "https://api.example.org/v1", "https://api.example.org:8443",
+    "https://api.example.org?x=1", "https://api.example.org#x", "https://user@api.example.org", "https://localhost", "https://api",
+    "https://*.example.org", "https://api.example.org https://evil.example", "https://api.example.org; script-src *",
+    "https://API.example.org", "https://api..example.org", "https://-api.example.org", "https://api-.example.org", "https://api_1.example.org",
+    "https://api.example.org'", 'https://api.example.org"', "https://api.example.org\nhttps://evil.example", "https://" + "a" * 64 + ".example.org",
+    "https://" + ".".join(["a" * 60] * 5) + ".org",  # 每一段都合规，但整个主机名超过了 253 个字符
+    5, ["https://api.example.org"],
+])
+def test_a_service_address_that_could_widen_the_policy_is_refused(tmp_path, api_url):
+    with pytest.raises(site.ConfigError, match="api_url"):
+        site.read_config(write_config(tmp_path, api_url=api_url))
+
+
+def test_the_checked_in_config_is_valid_and_public():
+    """仓库里那份 site.config.json 要读得进来，而且里面只有可以公开的东西。"""
+    root = Path(site.__file__).parent.parent
+    config = site.read_config(str(root / site.CONFIG_FILE))
+    assert site._key_kind(config["key"]) == "public"
+    assert set(json.loads((root / site.CONFIG_FILE).read_text(encoding="utf-8"))) <= {"supabase_url", "supabase_key", "api_url"}
+    example = json.loads((root / "site.config.example.json").read_text(encoding="utf-8"))
+    assert set(example) == {"supabase_url", "supabase_key", "api_url"} and example["api_url"] == ""
 
 
 def test_vendored_library_is_pinned(tmp_path, monkeypatch):
@@ -466,7 +532,7 @@ def test_app_files_are_safe_to_assemble():
     css = (site.PAGE / "app.css").read_text(encoding="utf-8")
     html = (site.PAGE / "app.html").read_text(encoding="utf-8")
     vendor = site.VENDOR.read_text(encoding="utf-8")
-    for mark in ("__CSP__", "__CSS__", "__VENDOR__", "__JS__", "__DATA__"):
+    for mark in ("__CSP__", "__CSS__", "__VENDOR__", "__DETAIL__", "__JS__", "__DATA__"):
         assert mark not in js and mark not in css and mark not in vendor and html.count(mark) == 1
     assert "</script" not in js.lower() and "</script" not in vendor.lower() and "</style" not in css.lower()
     for banned in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", "setAttribute('style'"):
@@ -489,6 +555,7 @@ def test_page_and_database_agree_on_what_a_domain_is():
     in_page = re.search(r"const HOST = /(.+)/;", js).group(1), re.search(r"const NOT_PUBLIC = /(.+)/;", js).group(1)
     in_database = re.search(r"host ~ '(.+)'", sql).group(1), re.search(r"host !~ '(.+)'", sql).group(1)
     assert in_page == in_database
+    assert in_page == ("^" + guard.HOST + "$", guard.NOT_PUBLIC + "$")  # 检测服务（guard.py）用的也是这两条
     assert "const MAX = 20;" in js and ">= 20 then" in sql
 
 

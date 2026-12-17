@@ -30,7 +30,20 @@
   cursor: pointer;
 }
 
-.primary:disabled, .quiet:disabled { opacity: 0.55; cursor: default; }
+.primary:disabled, .quiet:disabled, .second:disabled { opacity: 0.55; cursor: default; }
+
+/* 表单里排在“检测”旁边的第二个按钮：和主按钮一样高，颜色让一步 */
+.second {
+  appearance: none;
+  flex: none;
+  padding: 10px 16px;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  background: var(--plane);
+  color: var(--ink);
+  font-weight: 600;
+  cursor: pointer;
+}
 
 .quiet {
   appearance: none;
@@ -60,6 +73,7 @@
 #add label { display: block; margin-bottom: 8px; font-weight: 600; }
 
 .add-row { display: flex; gap: 10px; max-width: 520px; }
+.add-row .primary, .add-row .second { flex: none; height: 42px; padding-block: 0; }  /* 和输入框一样高 */
 
 .add-row input {
   flex: 1 1 auto;
@@ -73,6 +87,22 @@
 }
 
 .field-msg { min-height: 1.6em; margin: 8px 0 0; max-width: 36em; font-size: 0.9375rem; color: var(--bad); }
+
+/* ---------- 检测的进度和结果 ---------- */
+
+#check-status { margin: 14px 0 0; max-width: 36em; }
+
+.result {
+  margin-top: 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--plane);
+}
+
+.r-head { padding: 16px 22px 14px; border-bottom: 1px solid var(--line); }
+.app .r-host { margin: 0; font: 700 1.5rem/1.2 var(--font-din); overflow-wrap: anywhere; }
+.r-meta { margin: 6px 0 0; font-size: 0.875rem; color: var(--ink-2); overflow-wrap: anywhere; }
+.result .d-body { overflow: visible; }
 
 .domains { margin: 12px 0 0; padding: 0; list-style: none; }
 
@@ -92,4 +122,9 @@
 
 @media (max-width: 460px) {
   .d-date { display: none; }
+  .add-row { flex-wrap: wrap; }
+  .add-row input { flex-basis: 100%; }
+  .add-row .primary, .add-row .second { flex: 1 1 0; min-width: 0; }
+  .r-head { padding-inline: 16px; }
+  .result .d-body { padding-inline: 16px; }
 }

@@ -1,0 +1,4 @@
+# 检测服务的容器里要装的包。改了这里，重新生成带校验值的 requirements-server.txt：
+#   uv pip compile requirements-server.in --generate-hashes --python-version 3.14 --python-platform x86_64-unknown-linux-gnu -o requirements-server.txt
+cryptography==51.0.1
+gunicorn==27.0.1

@@ -1,4 +1,4 @@
-"""命令行入口：python -m pqready scan ... / report ... / site ... / doctor"""
+"""命令行入口：python -m pqready scan ... / report ... / site ... / doctor / serve"""
 
 import argparse
 import sys
@@ -30,6 +30,10 @@ def main(argv=None) -> int:
     p_doctor.add_argument("host", nargs="?", default="www.cloudflare.com", help="试测的网站，默认 www.cloudflare.com")
     p_doctor.add_argument("-o", "--output", default="doctor.txt", help="原始输出存到哪个文件")
 
+    p_serve = sub.add_parser("serve", help="在本机启动检测服务，试用和排查用（正式运行见 Dockerfile）")
+    p_serve.add_argument("--port", type=int, default=8080, help="端口，默认 8080")
+    p_serve.add_argument("--origin", action="append", metavar="网址", help="允许哪个网页来源调用，可以给多次；不给就是项目的公开网页")
+
     args = parser.parse_args(argv)
 
     if args.command == "scan":
@@ -51,6 +55,10 @@ def main(argv=None) -> int:
         from .doctor import run
 
         run(args.host, args.output)
+    elif args.command == "serve":
+        from .service import serve
+
+        serve(args.port, args.origin)
     return 0
 
 

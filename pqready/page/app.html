@@ -23,7 +23,7 @@
       </div>
     </div>
     <h1 data-t="title"></h1>
-    <p class="lede" data-t="lede"></p>
+    <p class="lede" id="lede"></p>
   </div>
 </header>
 
@@ -46,13 +46,18 @@
     </div>
 
     <form id="add" hidden novalidate>
-      <label for="host" data-t="addLabel"></label>
+      <label for="host" id="host-label"></label>
       <div class="add-row">
         <input id="host" name="host" type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="300" placeholder="example.com">
-        <button type="submit" class="primary" id="add-button" data-t="addButton"></button>
+        <button type="submit" class="primary" id="check-button" data-t="checkButton" hidden></button>
+        <button type="submit" class="primary" id="add-button"></button>
       </div>
       <p class="field-msg" id="add-msg" role="alert"></p>
+      <p class="small note" id="check-note" data-t="checkNote" hidden></p>
     </form>
+
+    <p class="status" id="check-status" role="status" aria-live="polite" hidden></p>
+    <section class="result" id="result" aria-labelledby="result-host" hidden></section>
 
     <h2 id="list-title" hidden></h2>
     <ul class="domains" id="domains"></ul>
@@ -66,6 +71,7 @@
 
 <script type="application/json" id="pq-config">__DATA__</script>
 <script>__VENDOR__</script>
+<script>__DETAIL__</script>
 <script>__JS__</script>
 </body>
 </html>

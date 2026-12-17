@@ -120,6 +120,8 @@ python -m pytest -q
 
 第一条在一个终端里起四台本地测试服务器（支持后量子 / 只有 TLS 1.3 / 只有 TLS 1.2 / 另一个后量子混合组），第二条在另一个终端跑全部测试。不开测试服务器时有几条会跳过。
 
+每次往 `master` 推送代码，GitHub Actions 也会在一个带 OpenSSL 3.5 和 PostgreSQL 的容器里把全部测试跑一遍，一条都不跳过（`.github/workflows/image.yml`）。
+
 ## 每周自动扫描
 
 `.github/workflows/weekly-scan.yml` 让 GitHub 每周一自动扫一次 `targets/survey.txt`：
@@ -149,7 +151,7 @@ open _site/index.html
 
 ## 监控服务（内测，正在做）
 
-目标：登录后添加自己的域名，定期检测，有变化发邮件提醒。现在做到第一步：登录和“我的域名”，在 <https://linke090605.github.io/pq-ready/app/>。
+目标：登录后添加自己的域名，定期检测，有变化发邮件提醒。现在做到的：登录和“我的域名”，在 <https://linke090605.github.io/pq-ready/app/>；还有当场检测任意一个网站的检测服务（见下面，部署好之后才会出现在页面上）。定时检测和邮件提醒还没做。
 
 - 网页是 `pqready/page/` 里的 `app.html`、`app.css`、`app.js`，由 `site` 命令生成到 `_site/app/index.html`。项目根目录有 `site.config.json` 时才生成。
 - 账号和数据放在 Supabase。表结构和权限规则在 `supabase/schema.sql`。
@@ -171,9 +173,32 @@ open _site/index.html
 
 网页和数据库通信用的是 Supabase 官方的浏览器库（MIT 许可），文件放在 `pqready/page/vendor/`，不从别的网站加载；`site` 命令会核对它的校验值。
 
+### 检测服务
+
+登录并且在内测名单里的人，在“我的域名”那一页输入一个公网域名，当场检测，结果的样子和公开网页里每个网站的详情一样。
+
+- 接口只有一个：`POST /v1/check`，请求体 `{"host": "example.com"}`，请求头带登录后拿到的令牌。代码在 `pqready/service.py`。
+- 谁能用：服务带着这个人的令牌去调数据库里的 `is_invited()`。令牌是假的，数据库会拒绝；不在名单里，它返回 false。服务手里只有 publishable key，没有任何能绕过权限检查的密钥，也不往数据库里写。
+- 测什么：只测公网上的网站（`pqready/guard.py`）。每次连接之前核对域名解析出的全部地址，内网、本机、云平台内部地址一个都不连；只连 443 和 80 端口；核对过的地址直接拿去连，不再解析第二遍。
+- 用多少：每人每分钟最多 10 次、每天 200 次；同一个网站 10 分钟内不重复检测；同时最多检测 3 个网站；一次检测最多等 1 分钟。
+- 谁能调：浏览器里只有本项目的网页能调用（CORS 只放行 `https://linke090605.github.io`）。
+
+在自己电脑上试：
+
+```bash
+python -m pqready serve
+curl http://127.0.0.1:8080/healthz
+```
+
+正式运行是一个容器（`Dockerfile`：Debian 13 + Python 3.14 + OpenSSL 3.5，用 gunicorn，不以 root 身份运行）。`.github/workflows/image.yml` 在每次推送后跑测试、构建镜像、启动它试一遍，没问题才推到 `ghcr.io/linke090605/pq-ready`。容器部署在 Azure Container Apps，没人用的时候缩到零。服务不在 GitHub Actions 里跑：GitHub 的条款不允许拿 Actions 当服务器用，Actions 在这里只负责测试和发布镜像。
+
+部署好之后，把服务的地址填进 `site.config.json` 的 `api_url`（只写 `https://主机名`），推送；“我的域名”那一页就会出现“检测”按钮，页面的内容安全策略也只多放行这一个地址。
+
 ## 负责任使用
 
 只做和浏览器访问一样的事：每个网站请求首页（只读响应头，跳转最多跟 5 次），做几次普通的 TLS 握手。不做漏洞扫描或端口扫描，不扫内网，每个网站之间至少间隔 1 秒。
+
+检测服务多几条限制，因为检测谁是使用的人说了算：只有受邀的人能用，只测公网上的网站，每人限速，同一个网站 10 分钟内只测一次。
 
 ## 项目结构
 
@@ -187,8 +212,11 @@ pqready/
   scan.py       批量扫描：限速、失败记录原因、写 CSV
   report.py     Markdown 报告和图
   site.py       生成公开网页
-  page/         网页的模板、样式、脚本（page.* 是公开网页，app.* 是“我的域名”）
+  page/         网页的模板、样式、脚本（page.* 是公开网页，app.* 是“我的域名”，detail.js 是两边共用的检测结果显示）
   doctor.py     环境自检
+  guard.py      检测服务的安全检查：只连公网地址
+  service.py    检测服务：登录的人当场检测一个网站
+  wsgi.py       检测服务正式运行时的入口
 tests/          测试和本地测试服务器脚本
 targets/        域名清单：sample.txt（8 个）、sites50.txt（50 个）、survey.txt（269 个，每一类都写了来源和选法）
 history/        每周自动扫描的结果，一次一个文件
@@ -196,8 +224,11 @@ docs/latest/    最新一次自动扫描的报告
 docs/sample/    示例报告
 .github/workflows/weekly-scan.yml   每周自动扫描
 .github/workflows/site.yml          发布公开网页
+.github/workflows/image.yml         跑全部测试，构建并发布检测服务的容器镜像
 supabase/schema.sql                 监控服务的表结构和权限规则
 site.config.example.json            监控服务配置的样子（复制成 site.config.json 再填）
+Dockerfile、gunicorn.conf.py        检测服务的容器镜像和运行方式
+requirements-server.txt             容器里要装的包，带校验值（由 requirements-server.in 生成）
 ```
 
 ## 关于

@@ -11,6 +11,7 @@ const sites = D.sites || [];
 
 // ---------- 两种语言的文字 ----------
 
+// 检测结果本身用到的那些词（状态、四项检查、握手和证书的各项）在 detail.js 里，和“我的域名”那一页共用
 const TEXT = {
   zh: {
     title: 'PQ-Ready 网站后量子就绪检测',
@@ -25,13 +26,12 @@ const TEXT = {
     emptyTitle: '还没有扫描结果。',
     emptySub: '第一次扫描完成后，这里会显示结果。',
     groupLabel: '分组方式', byCat: '按类别', byPlat: '按平台',
-    st: ['有后量子密钥交换', '有 TLS 1.3，没有后量子', '没有 TLS 1.3', '没测成'],
     latNote: {
       cat: '一个点是一个网站，点一下看它的检测结果。',
       plat: '一个点是一个网站。网站放在 CDN 后面时，和访问者握手的是 CDN，所以支不支持主要看平台。',
     },
     grpAria: (name, pq, n) => `${name}：${n} 个网站里 ${pq} 个有后量子密钥交换。在下面的表格里看这一组`,
-    otherPlat: '其他平台', unknownPlat: '没认出来',
+    otherPlat: '其他平台',
     tbScanned: '扫描日期（UTC）', tbSample: '样本', tbUpdate: '更新', tbCode: '代码和数据（GitHub）',
     sample: (n, k) => `${n} 个网站，${k} 类`,
     updAuto: '每周一自动重新扫描', updManual: '手动扫描',
@@ -67,7 +67,6 @@ const TEXT = {
     noMatch: '没有符合条件的网站。', clear: '清除筛选',
     showAll: n => `显示全部 ${n} 个`,
     cols: { h: '网站', c: '类别', p: '平台', s: '密钥交换', tv: 'TLS', life: '证书', sc: '分数' },
-    classic: g => g ? `${g}（传统）` : '传统组',
     cert: (key, life) => life == null ? key : `${key}，${life} 天`,
 
     methodTitle: '怎么测的',
@@ -98,24 +97,6 @@ const TEXT = {
     foot: g => `结果只代表扫描那一刻、从一个测量点看到的情况。页面生成于 ${g} UTC。`,
 
     close: '关闭',
-    measuredAt: h => `测的是 ${h}`,
-    outOf: ' / 100 分',
-    checks: ['后量子密钥交换', 'TLS 1.3', '证书有效期', '证书密钥'],
-    days: d => `${d} 天`,
-    unknown: '没读到',
-    pqOnly: how => `只带后量子组时，${how}`,
-    homeTls: v => `首页用的是 TLS ${v}`,
-    how: { ok: '握手成功', alert: n => `服务器回了 TLS alert ${n}`, closed: '服务器直接断开了连接', reset: '连接被重置', timeout: '等不到回应' },
-    factsTitle: '握手和证书',
-    facts: {
-      dg: '像浏览器那样握手时选的组', sa: '握手签名算法', iss: '证书签发者', chain: '证书链上的密钥', left: '扫描那天证书还剩',
-      pn: '平台', srv: 'Server 响应头', via: 'Via 响应头', cname: 'DNS 最终指向', rd: '首页跳转到', at: '扫描时间',
-    },
-    notFollowed: '（没有跟过去）',
-    skipNote: k => `这个域名有 ${k} 个地址接了连接却没回应握手，测的是后面握得上手的那个地址。`,
-    stalledNote: '带后量子密钥的 ClientHello 它不回应，只带传统组的才回应。',
-    partial: '有一步没测出来：',
-    notMeasured: '这次没测成。',
     histTitle: '变化记录',
   },
   en: {
@@ -131,13 +112,12 @@ const TEXT = {
     emptyTitle: 'No scan results yet.',
     emptySub: 'Results will appear here after the first scan finishes.',
     groupLabel: 'Group by', byCat: 'Category', byPlat: 'Platform',
-    st: ['Post-quantum key exchange', 'TLS 1.3, no post-quantum', 'No TLS 1.3', 'Not measured'],
     latNote: {
       cat: 'One dot is one website. Select a dot to see its result.',
       plat: 'One dot is one website. When a site sits behind a CDN, the CDN does the handshake, so support mostly follows the platform.',
     },
     grpAria: (name, pq, n) => `${name}: ${pq} of ${n} websites have post-quantum key exchange. Show this group in the table below`,
-    otherPlat: 'Other platforms', unknownPlat: 'Not recognized',
+    otherPlat: 'Other platforms',
     tbScanned: 'Scan date (UTC)', tbSample: 'Sample', tbUpdate: 'Updates', tbCode: 'Code and data (GitHub)',
     sample: (n, k) => `${n} websites in ${k} categories`,
     updAuto: 'Rescanned automatically every Monday', updManual: 'Scanned by hand',
@@ -173,7 +153,6 @@ const TEXT = {
     noMatch: 'No website matches these filters.', clear: 'Clear filters',
     showAll: n => `Show all ${n}`,
     cols: { h: 'Website', c: 'Category', p: 'Platform', s: 'Key exchange', tv: 'TLS', life: 'Certificate', sc: 'Score' },
-    classic: g => g ? `${g} (classical)` : 'Classical group',
     cert: (key, life) => life == null ? key : `${key}, ${life} days`,
 
     methodTitle: 'How it is measured',
@@ -204,24 +183,6 @@ const TEXT = {
     foot: g => `A result describes one moment, seen from one measurement point. Page generated ${g} UTC.`,
 
     close: 'Close',
-    measuredAt: h => `Measured at ${h}`,
-    outOf: ' / 100',
-    checks: ['Post-quantum key exchange', 'TLS 1.3', 'Certificate lifetime', 'Certificate key'],
-    days: d => `${d} ${d === 1 ? 'day' : 'days'}`,
-    unknown: 'not read',
-    pqOnly: how => `With only post-quantum groups: ${how}`,
-    homeTls: v => `The home page used TLS ${v}`,
-    how: { ok: 'handshake succeeded', alert: n => `the server sent TLS alert ${n}`, closed: 'the server closed the connection', reset: 'connection reset', timeout: 'no answer' },
-    factsTitle: 'Handshake and certificate',
-    facts: {
-      dg: 'Group in a browser-like handshake', sa: 'Handshake signature algorithm', iss: 'Certificate issuer', chain: 'Certificate chain keys', left: 'Time left on scan day',
-      pn: 'Platform', srv: 'Server header', via: 'Via header', cname: 'DNS finally points to', rd: 'Home page redirects to', at: 'Scanned at',
-    },
-    notFollowed: ' (not followed)',
-    skipNote: k => `${k} ${k === 1 ? 'address of this domain' : 'addresses of this domain'} accepted the connection but did not answer the handshake. The result is from a later address that did.`,
-    stalledNote: 'It does not answer a ClientHello that carries a post-quantum key, only one with classical groups.',
-    partial: 'One step could not be measured: ',
-    notMeasured: 'Not measured this time.',
     histTitle: 'Changes',
   },
 };
@@ -239,7 +200,8 @@ function pickLang() {
 
 const FIRST = 30;  // 表格先显示这么多行，其余的点“显示全部”才出来
 const S = { lang: pickLang(), group: 'cat', q: '', cat: '', plat: '', st: '', sort: 'sc', dir: -1, all: false };
-let t = TEXT[S.lang];
+const textFor = lang => ({ ...PQDetail.TEXT[lang], ...TEXT[lang] });
+let t = textFor(S.lang);
 
 // ---------- 小工具 ----------
 
@@ -269,16 +231,9 @@ const pct = (k, n) => n ? Math.round(100 * k / n) : 0;
 const catName = s => (D.categories[s.c] || {})[S.lang] || '';
 const groupName = g => g.id === '_other' ? t.otherPlat : g.id === '_unknown' ? t.unknownPlat : g.id;
 const platName = s => s.pn || t.unknownPlat;
-const errText = s => (S.lang === 'en' && s.err_en) || s.err || '';
 const kexText = s => s.s === 0 ? (s.pg || t.st[0]) : s.s === 1 ? t.classic(s.dg) : t.st[s.s];
 const keyText = s => [s.kt, s.kb].filter(Boolean).join(' ');
 const certText = s => s.kt ? t.cert(keyText(s), s.life) : '–';
-
-function howText(code) {
-  const alert = /^alert (\d+)/.exec(code || '');
-  if (alert) return t.how.alert(alert[1]);
-  return t.how[code] || code || t.unknown;
-}
 
 // ---------- 悬停提示 ----------
 
@@ -589,34 +544,7 @@ function openDetail(s) {
   close.addEventListener('click', () => dlg.close());
   const meta = [catName(s), platName(s), s.sh ? t.measuredAt(s.sh) : ''].filter(Boolean).join(S.lang === 'zh' ? '，' : ', ');
   const head = el('div', { class: 'd-head' }, el('div', {}, el('h2', { class: 'd-host', id: 'd-host', text: s.h }), el('p', { class: 'd-meta', text: meta })), close);
-  const body = el('div', { class: 'd-body' });
-
-  if (s.s === 3) {
-    body.append(el('p', { class: 'd-note', text: t.notMeasured + (errText(s) ? ' ' + errText(s) : '') }));
-  } else {
-    const notes = [
-      s.s === 0 ? s.pg : s.s === 1 ? t.pqOnly(howText(s.ph)) : t.st[2],
-      s.s === 2 ? (s.tv ? t.homeTls(s.tv) : howText(s.th)) : 'TLS ' + (s.tv || '1.3'),
-      s.life == null ? t.unknown : t.days(s.life),
-      keyText(s) ? keyText(s) + (s.cv ? ` (${s.cv})` : '') : t.unknown,
-    ];
-    const max = [50, 20, 20, 10];
-    body.append(
-      el('p', { class: 'd-score' }, el('span', { class: 'chip g' + s.g, text: s.g }), el('b', { text: s.sc }), el('span', { text: t.outOf })),
-      el('table', { class: 'checks' }, el('tbody', {}, t.checks.map((name, i) => el('tr', {},
-        el('td', { text: name }), el('td', { text: notes[i] }), el('td', { text: `${s.pts[i]} / ${max[i]}` }))))));
-
-    const values = {
-      dg: s.dg && (s.dg.toUpperCase().includes('MLKEM') ? s.dg : t.classic(s.dg)), sa: s.sa, iss: s.iss, chain: s.chain,
-      left: s.left == null ? '' : t.days(s.left), pn: platName(s), srv: s.srv, via: s.via, cname: s.cname,
-      rd: s.rd && s.rd + t.notFollowed, at: s.at && s.at + ' UTC',
-    };
-    body.append(el('h3', { text: t.factsTitle }), el('dl', { class: 'facts' },
-      Object.keys(t.facts).filter(k => values[k]).map(k => [el('dt', { text: t.facts[k] }), el('dd', { text: values[k] })])));
-    if (s.skip) body.append(el('p', { class: 'd-note', text: t.skipNote(s.skip) }));
-    if (s.hello === 'stalled') body.append(el('p', { class: 'd-note', text: t.stalledNote }));
-    if (errText(s)) body.append(el('p', { class: 'd-note', text: t.partial + errText(s) }));
-  }
+  const body = el('div', { class: 'd-body' }, PQDetail.body(s, S.lang));
 
   const events = (D.events || []).filter(e => e.h === s.h).reverse();
   if (events.length) {
@@ -632,7 +560,7 @@ function openDetail(s) {
 // ---------- 接上事件，画第一遍 ----------
 
 function renderAll(animate) {
-  t = TEXT[S.lang];
+  t = textFor(S.lang);
   renderStatic();
   renderHero();
   if (!D.scan) return;
