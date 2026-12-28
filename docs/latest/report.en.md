@@ -1,18 +1,18 @@
 # PQ-Ready scan report
 
-Scan time: 2026-12-21 22:03 to 22:12 (UTC)
+Scan time: 2026-12-28 23:48 to 23:56 (UTC)
 
 269 sites scanned: 269 measured, 0 not measured.
 
 ## Summary
 
-- **Post-quantum key exchange**: 181 / 269 (67%) complete a handshake with a post-quantum hybrid group.
-- **TLS 1.3**: 229 / 269 (85%) support it.
-- **Grades**: 84 A, 97 B, 2 C, 86 D; average score 66.
+- **Post-quantum key exchange**: 182 / 269 (68%) complete a handshake with a post-quantum hybrid group.
+- **TLS 1.3**: 228 / 269 (85%) support it.
+- **Grades**: 84 A, 98 B, 2 C, 85 D; average score 67.
 - **Categories**: post-quantum key exchange is most common in Finance (47 / 50) and least common in Chinese sites (7 / 50).
-- **CDNs and hosting platforms**: the platform was recognized for 217 / 269 sites. On the largest ones, the sites with post-quantum key exchange are Akamai 63 / 69, Cloudflare 33 / 35, CloudFront 30 / 30, Fastly 21 / 26. On these platforms every site that has TLS 1.3 also has post-quantum key exchange.
-- **Default handshake**: when the client does not insist on post-quantum groups and connects like a browser, 180 / 269 (67%) negotiate a post-quantum hybrid group.
-- **Certificates**: of 269 certificate public keys, 197 are RSA, 72 are elliptic curve. None uses a post-quantum signature algorithm. Post-quantum key exchange does not make the certificate post-quantum.
+- **CDNs and hosting platforms**: the platform was recognized for 217 / 269 sites. On the largest ones, the sites with post-quantum key exchange are Akamai 63 / 69, Cloudflare 33 / 35, CloudFront 31 / 31, Fastly 20 / 25. On these platforms every site that has TLS 1.3 also has post-quantum key exchange.
+- **Default handshake**: when the client does not insist on post-quantum groups and connects like a browser, 181 / 269 (67%) negotiate a post-quantum hybrid group.
+- **Certificates**: of 269 certificate public keys, 198 are RSA, 71 are elliptic curve. None uses a post-quantum signature algorithm. Post-quantum key exchange does not make the certificate post-quantum.
 
 ## Grades
 
@@ -21,9 +21,9 @@ Scan time: 2026-12-21 22:03 to 22:12 (UTC)
 | Grade | Score | Sites |
 | --- | --- | --- |
 | A | ≥ 85 | 84 |
-| B | 65–84 | 97 |
+| B | 65–84 | 98 |
 | C | 40–64 | 2 |
-| D | < 40 | 86 |
+| D | < 40 | 85 |
 
 ## Support by check
 
@@ -31,10 +31,10 @@ Scan time: 2026-12-21 22:03 to 22:12 (UTC)
 
 | Check | Sites | Share |
 | --- | --- | --- |
-| TLS 1.3 | 229 / 269 | 85% |
-| Post-quantum key exchange (hybrid group) | 181 / 269 | 67% |
+| TLS 1.3 | 228 / 269 | 85% |
+| Post-quantum key exchange (hybrid group) | 182 / 269 | 68% |
 | Certificate lifetime ≤ 100 days | 74 / 269 | 28% |
-| Strong certificate key (EC ≥ 256 bits or RSA ≥ 3072 bits) | 78 / 269 | 29% |
+| Strong certificate key (EC ≥ 256 bits or RSA ≥ 3072 bits) | 77 / 269 | 29% |
 
 ## By category
 
@@ -45,8 +45,8 @@ Scan time: 2026-12-21 22:03 to 22:12 (UTC)
 | Global top sites | 47 | 74 | 44 / 47 | 36 / 47 |
 | Finance | 50 | 80 | 47 / 50 | 47 / 50 |
 | Universities | 72 | 68 | 58 / 72 | 48 / 72 |
-| US government | 50 | 76 | 46 / 50 | 43 / 50 |
-| Chinese sites | 50 | 33 | 34 / 50 | 7 / 50 |
+| US government | 50 | 77 | 46 / 50 | 44 / 50 |
+| Chinese sites | 50 | 32 | 33 / 50 | 7 / 50 |
 
 ## CDNs and hosting platforms
 
@@ -58,12 +58,12 @@ When a site sits behind a CDN, the CDN is the party that does the handshake. Pla
 | --- | --- | --- | --- |
 | Akamai | 69 | 63 / 69 | 63 / 69 |
 | Cloudflare | 35 | 33 / 35 | 33 / 35 |
-| CloudFront | 30 | 30 / 30 | 30 / 30 |
-| Fastly | 26 | 21 / 26 | 21 / 26 |
-| Alibaba Cloud | 11 | 10 / 11 | 1 / 11 |
+| CloudFront | 31 | 31 / 31 | 31 / 31 |
+| Fastly | 25 | 20 / 25 | 20 / 25 |
+| Alibaba Cloud | 11 | 9 / 11 | 1 / 11 |
 | Tencent Cloud | 8 | 4 / 8 | 0 / 8 |
 | Wangsu | 8 | 7 / 8 | 0 / 8 |
-| Azure | 7 | 7 / 7 | 3 / 7 |
+| Azure | 7 | 7 / 7 | 4 / 7 |
 | Imperva | 5 | 5 / 5 | 5 / 5 |
 | Google | 4 | 4 / 4 | 4 / 4 |
 | Meta | 3 | 3 / 3 | 3 / 3 |
@@ -77,10 +77,10 @@ The key-exchange group the server picks when the client connects like a browser 
 
 | Key-exchange group | Kind | Sites |
 | --- | --- | --- |
-| X25519MLKEM768 | post-quantum hybrid | 180 |
-| X25519 | classical | 44 |
-| P-256 | classical | 3 |
+| X25519MLKEM768 | post-quantum hybrid | 181 |
+| X25519 | classical | 43 |
 | P-384 | classical | 2 |
+| P-256 | classical | 2 |
 
 Sites that support a post-quantum hybrid group but pick a classical group in a default handshake (1): purdue.edu.
 
@@ -89,7 +89,7 @@ The algorithm the server signs the handshake with to prove its identity:
 | Handshake signature algorithm | Sites |
 | --- | --- |
 | rsa_pss_rsae_sha256 | 163 |
-| ecdsa_secp256r1_sha256 | 61 |
+| ecdsa_secp256r1_sha256 | 60 |
 | ecdsa_secp384r1_sha384 | 5 |
 
 All of them are classical (RSA or elliptic curve). No site uses a post-quantum signature. Key exchange is migrating; signatures have not started.
@@ -104,14 +104,14 @@ Industry rules are lowering the maximum certificate lifetime in steps: 200 days,
 | --- | --- |
 | ≤ 47 | 6 |
 | 48–100 | 68 |
-| 101–200 | 169 |
-| 201–398 | 26 |
+| 101–200 | 170 |
+| 201–398 | 25 |
 | > 398 | 0 |
 
 | Certificate public key | Certificates |
 | --- | --- |
-| RSA 2048 | 191 |
-| EC 256 | 67 |
+| RSA 2048 | 192 |
+| EC 256 | 66 |
 | RSA 4096 | 5 |
 | EC 384 | 5 |
 | RSA 3072 | 1 |
@@ -125,31 +125,32 @@ Industry rules are lowering the maximum certificate lifetime in steps: 200 days,
 | 2026-12-14 | 269 | 225 / 269 (84%) | 179 / 269 (67%) | 66 |
 | 2026-12-15 | 269 | 225 / 269 (84%) | 180 / 269 (67%) | 66 |
 | 2026-12-21 | 269 | 229 / 269 (85%) | 181 / 269 (67%) | 66 |
+| 2026-12-28 | 269 | 228 / 269 (85%) | 182 / 269 (68%) | 67 |
 
 ## Notable sites
 
 - **Highest score 95**: www.google.com, www.cloudflare.com, www.facebook.com, www.wikipedia.org, youtube.com, chatgpt.com and others (41 in total)
 - **Lowest score 5**: cmu.edu, va.gov, www.mgtv.com, www.ifeng.com
 - **Needs review (1)**: a step could not be measured, and that check counts as unsupported.
-    - www.sjtu.edu.cn: post-quantum handshake: 80A7619D477F0000:error:0A00006C:SSL routines:tls_parse_stoc_key_share:bad key share:../ssl/statem/extensions_clnt.c:1933:
+    - www.sjtu.edu.cn: post-quantum handshake: 8017B19A227F0000:error:0A00006C:SSL routines:tls_parse_stoc_key_share:bad key share:../ssl/statem/extensions_clnt.c:1933:
 
 ## All results
 
 | Site | Category | Score | Grade | TLS 1.3 | Post-quantum key exchange | Certificate key | Certificate lifetime | Platform |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | asu.edu → www.asu.edu | Universities | 95 | A | ✓ | ✓ | EC 256 | 90 days | Cloudflare |
-| brown.edu → www.brown.edu | Universities | 95 | A | ✓ | ✓ | EC 256 | 90 days | Cloudflare |
+| brown.edu → www.brown.edu | Universities | 95 | A | ✓ | ✓ | EC 256 | 59 days | Cloudflare |
 | caltech.edu → www.caltech.edu | Universities | 95 | A | ✓ | ✓ | EC 256 | 90 days | Cloudflare |
 | canva.com → www.canva.com | Global top sites | 95 | A | ✓ | ✓ | RSA 2048 | 45 days | Cloudflare |
 | census.gov → www.census.gov | US government | 95 | A | ✓ | ✓ | EC 256 | 90 days | Cloudflare |
 | chatgpt.com | Global top sites | 95 | A | ✓ | ✓ | EC 256 | 90 days | Cloudflare |
 | claude.ai | Global top sites | 95 | A | ✓ | ✓ | EC 256 | 90 days | Cloudflare |
-| discord.com | Global top sites | 95 | A | ✓ | ✓ | EC 256 | 90 days | Cloudflare |
+| discord.com | Global top sites | 95 | A | ✓ | ✓ | EC 256 | 59 days | Cloudflare |
 | drew.edu | Universities | 95 | A | ✓ | ✓ | EC 256 | 90 days | Cloudflare |
 | emory.edu → www.emory.edu | Universities | 95 | A | ✓ | ✓ | EC 256 | 90 days |  |
 | fandom.com → www.fandom.com | Global top sites | 95 | A | ✓ | ✓ | EC 256 | 90 days | Cloudflare |
 | fbi.gov → www.fbi.gov | US government | 95 | A | ✓ | ✓ | EC 256 | 90 days | Cloudflare |
-| flagstar.com → www.flagstar.com | Finance | 95 | A | ✓ | ✓ | EC 256 | 90 days | Cloudflare |
+| flagstar.com → www.flagstar.com | Finance | 95 | A | ✓ | ✓ | EC 256 | 59 days | Cloudflare |
 | jhu.edu | Universities | 95 | A | ✓ | ✓ | EC 384 | 90 days | Cloudflare |
 | rice.edu → www.rice.edu | Universities | 95 | A | ✓ | ✓ | RSA 2048 | 30 days | Fastly |
 | stonybrook.edu → www.stonybrook.edu | Universities | 95 | A | ✓ | ✓ | EC 256 | 59 days | Cloudflare |
@@ -239,6 +240,7 @@ Industry rules are lowering the maximum certificate lifetime in steps: 200 days,
 | dol.gov → www.dol.gov | US government | 83 | B | ✓ | ✓ | RSA 2048 | 199 days | Akamai |
 | duckduckgo.com | Global top sites | 83 | B | ✓ | ✓ | RSA 2048 | 199 days |  |
 | earthquake.usgs.gov | US government | 83 | B | ✓ | ✓ | RSA 2048 | 180 days | CloudFront |
+| eastwestbank.com → www.eastwestbank.com | Finance | 83 | B | ✓ | ✓ | RSA 2048 | 198 days | CloudFront |
 | ebay.com → www.ebay.com | Global top sites | 83 | B | ✓ | ✓ | RSA 2048 | 199 days | Akamai |
 | energy.gov → www.energy.gov | US government | 83 | B | ✓ | ✓ | RSA 2048 | 198 days | CloudFront |
 | frostbank.com → www.frostbank.com | Finance | 83 | B | ✓ | ✓ | RSA 2048 | 199 days | Imperva |
@@ -262,7 +264,7 @@ Industry rules are lowering the maximum certificate lifetime in steps: 200 days,
 | oldnational.com → www.oldnational.com | Finance | 83 | B | ✓ | ✓ | RSA 2048 | 199 days | Cloudflare |
 | osha.gov | US government | 83 | B | ✓ | ✓ | RSA 2048 | 198 days | CloudFront |
 | osu.edu → www.osu.edu | Universities | 83 | B | ✓ | ✓ | RSA 2048 | 198 days | CloudFront |
-| pinterest.com → www.pinterest.com | Global top sites | 83 | B | ✓ | ✓ | RSA 2048 | 198 days | Fastly |
+| pinterest.com → www.pinterest.com | Global top sites | 83 | B | ✓ | ✓ | RSA 2048 | 136 days | Akamai |
 | pnc.com → www.pnc.com | Finance | 83 | B | ✓ | ✓ | RSA 2048 | 199 days | Akamai |
 | psu.edu → www.psu.edu | Universities | 83 | B | ✓ | ✓ | RSA 2048 | 198 days | CloudFront |
 | purdue.edu | Universities | 83 | B | ✓ | ✓ | RSA 2048 | 197 days |  |
@@ -291,7 +293,7 @@ Industry rules are lowering the maximum certificate lifetime in steps: 200 days,
 | valley.com | Finance | 83 | B | ✓ | ✓ | RSA 2048 | 199 days | Fastly |
 | vanderbilt.edu → www.vanderbilt.edu | Universities | 83 | B | ✓ | ✓ | RSA 2048 | 198 days | CloudFront |
 | websterbank.com → www.websterbank.com | Finance | 83 | B | ✓ | ✓ | RSA 2048 | 199 days | Cloudflare |
-| www.amazon.com | Global top sites | 83 | B | ✓ | ✓ | RSA 2048 | 198 days | Akamai |
+| www.amazon.com | Global top sites | 83 | B | ✓ | ✓ | RSA 2048 | 198 days | CloudFront |
 | www.apple.com | Global top sites | 83 | B | ✓ | ✓ | RSA 2048 | 182 days | Akamai |
 | www.bankofamerica.com | Finance | 83 | B | ✓ | ✓ | RSA 2048 | 199 days | Akamai |
 | www.bilibili.com | Chinese sites | 83 | B | ✓ | ✓ | RSA 2048 | 199 days |  |
@@ -313,7 +315,7 @@ Industry rules are lowering the maximum certificate lifetime in steps: 200 days,
 | www.ctrip.com | Chinese sites | 80 | B | ✓ | ✓ | EC 256 | 366 days | Akamai |
 | bokfinancial.com → www.bokfinancial.com | Finance | 75 | B | ✓ | ✓ | RSA 2048 | 375 days | Imperva |
 | bu.edu → www.bu.edu | Universities | 75 | B | ✓ | ✓ | RSA 2048 | 366 days | CloudFront |
-| eastwestbank.com → www.eastwestbank.com | Finance | 75 | B | ✓ | ✓ | RSA 2048 | 395 days | CloudFront |
+| fs.usda.gov → www.fs.usda.gov | US government | 75 | B | ✓ | ✓ | RSA 2048 | 397 days | Azure |
 | northerntrust.com → www.northerntrust.com | Finance | 75 | B | ✓ | ✓ | RSA 2048 | 365 days | Akamai |
 | usbank.com → www.usbank.com | Finance | 75 | B | ✓ | ✓ | RSA 2048 | 397 days | Akamai |
 | www.aliyun.com | Chinese sites | 75 | B | ✓ | ✓ | RSA 2048 | 397 days | Alibaba Cloud |
@@ -322,13 +324,12 @@ Industry rules are lowering the maximum certificate lifetime in steps: 200 days,
 | washington.edu → www.washington.edu | Universities | 45 | C | ✓ | ✗ | EC 256 | 90 days |  |
 | duke.edu → www.duke.edu | Universities | 38 | D | ✓ | ✗ | RSA 4096 | 199 days |  |
 | ku.edu | Universities | 38 | D | ✓ | ✗ | EC 384 | 199 days |  |
-| www.1688.com | Chinese sites | 38 | D | ✓ | ✗ | EC 256 | 198 days | Alibaba Cloud |
 | www.amap.com | Chinese sites | 38 | D | ✓ | ✗ | EC 256 | 194 days | Alibaba Cloud |
 | www.sjtu.edu.cn | Chinese sites | 38 | D | ✓ | ✗ | EC 256 | 199 days |  |
 | www.taobao.com | Chinese sites | 38 | D | ✓ | ✗ | EC 256 | 198 days | Alibaba Cloud |
 | www.tmall.com | Chinese sites | 38 | D | ✓ | ✗ | EC 256 | 198 days | Alibaba Cloud |
 | yandex.ru | Global top sites | 38 | D | ✓ | ✗ | EC 256 | 199 days |  |
-| cloud.tencent.com | Chinese sites | 33 | D | ✓ | ✗ | RSA 2048 | 199 days | Tencent Cloud |
+| cloud.tencent.com | Chinese sites | 33 | D | ✓ | ✗ | RSA 2048 | 187 days | Tencent Cloud |
 | ecfr.gov | US government | 33 | D | ✓ | ✗ | RSA 2048 | 198 days |  |
 | federalregister.gov | US government | 33 | D | ✓ | ✗ | RSA 2048 | 198 days |  |
 | gwu.edu | Universities | 33 | D | ✓ | ✗ | RSA 2048 | 197 days |  |
@@ -358,7 +359,6 @@ Industry rules are lowering the maximum certificate lifetime in steps: 200 days,
 | yahoo.co.jp → www.yahoo.co.jp | Global top sites | 33 | D | ✓ | ✗ | RSA 2048 | 198 days |  |
 | www.netflix.com | Global top sites | 30 | D | ✓ | ✗ | EC 256 | 365 days |  |
 | colorado.edu → www.colorado.edu | Universities | 25 | D | ✗ | ✗ | RSA 2048 | 30 days | Fastly |
-| fs.usda.gov → www.fs.usda.gov | US government | 25 | D | ✓ | ✗ | RSA 2048 | 397 days | Azure |
 | home.dartmouth.edu | Universities | 25 | D | ✗ | ✗ | EC 256 | 90 days | Cloudflare |
 | pitt.edu → www.pitt.edu | Universities | 25 | D | ✗ | ✗ | RSA 2048 | 30 days | Fastly |
 | southstatebank.com → www.southstatebank.com | Finance | 25 | D | ✗ | ✗ | EC 256 | 90 days | Cloudflare |
@@ -376,7 +376,7 @@ Industry rules are lowering the maximum certificate lifetime in steps: 200 days,
 | aliexpress.com | Global top sites | 18 | D | ✗ | ✗ | EC 256 | 198 days |  |
 | weibo.com | Chinese sites | 18 | D | ✗ | ✗ | EC 256 | 199 days |  |
 | brandeis.edu | Universities | 13 | D | ✗ | ✗ | RSA 2048 | 198 days | AWS |
-| globo.com → www.globo.com | Global top sites | 13 | D | ✗ | ✗ | RSA 2048 | 199 days |  |
+| globo.com → www.globo.com | Global top sites | 13 | D | ✗ | ✗ | RSA 2048 | 189 days |  |
 | gsaadvantage.gov | US government | 13 | D | ✗ | ✗ | RSA 2048 | 199 days |  |
 | morganstanley.com → www.morganstanley.com | Finance | 13 | D | ✗ | ✗ | RSA 2048 | 199 days | Akamai |
 | northwestern.edu → www.northwestern.edu | Universities | 13 | D | ✗ | ✗ | RSA 2048 | 197 days |  |
@@ -387,6 +387,7 @@ Industry rules are lowering the maximum certificate lifetime in steps: 200 days,
 | usajobs.gov → www.usajobs.gov | US government | 13 | D | ✗ | ✗ | RSA 2048 | 199 days | Akamai |
 | utah.edu → www.utah.edu | Universities | 13 | D | ✗ | ✗ | RSA 2048 | 199 days |  |
 | www.12306.cn | Chinese sites | 13 | D | ✗ | ✗ | RSA 2048 | 198 days | Wangsu |
+| www.1688.com | Chinese sites | 13 | D | ✗ | ✗ | RSA 2048 | 199 days | Alibaba Cloud |
 | www.baidu.com | Chinese sites | 13 | D | ✗ | ✗ | RSA 2048 | 199 days | Baidu |
 | www.boc.cn | Chinese sites | 13 | D | ✗ | ✗ | RSA 2048 | 199 days |  |
 | www.ccb.com | Chinese sites | 13 | D | ✗ | ✗ | RSA 2048 | 199 days |  |
